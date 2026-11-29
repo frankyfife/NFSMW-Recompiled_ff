@@ -74,6 +74,10 @@ REXCVAR_DEFINE_BOOL(native_renderer_copy_draw_data, true, "Debug",
 REXCVAR_DEFINE_BOOL(native_renderer_pipeline_cache, true, "Debug",
                     "With native_renderer: keep created pipelines on disk "
                     "(native_pipelines.bin) and load them in later runs");
+REXCVAR_DEFINE_BOOL(native_renderer_wait_reader, true, "Debug",
+                    "With native_renderer: before drawing into one of the 3 shared output "
+                    "textures again, wait until the emulator's swap has read it (its done "
+                    "fence); false = draw without waiting, as before 2026-11-29 (for A/B)");
 REXCVAR_DEFINE_BOOL(native_renderer_hold_incomplete, true, "Debug",
                     "With native_renderer: a frame with draws still waiting for their pipeline "
                     "is not shown (the previous one stays, at most 30 frames)");
@@ -322,8 +326,10 @@ uint32_t MicrocodeLength(const uint8_t* memory, uint32_t address) {
 class Parallel {
  public:
   static Parallel& Get() {
-    static Parallel instance;
-    return instance;
+    // Never destroyed: the renderer thread is detached and may still use it
+    // while static destructors run at exit (2026-11-29 review).
+    static Parallel* instance = new Parallel();
+    return *instance;
   }
 
   void Record(int entry, const uint32_t* args, uint32_t result, uint8_t* base);
@@ -1070,6 +1076,13 @@ void Parallel::Thread() {
       }
       {
         static uint64_t logged_deferred = 0, logged_reloaded = 0, logged_dynamic = 0;
+        static uint64_t logged_evicted = 0;
+        if (s.evicted_total != logged_evicted) {
+          REXLOG_INFO("[native renderer] {} textures, render targets and resolve destinations "
+                      "unused for 2 minutes given back in 10 s",
+                      s.evicted_total - logged_evicted);
+          logged_evicted = s.evicted_total;
+        }
         if (s.textures_changes_deferred != logged_deferred ||
             s.textures_reloaded_total != logged_reloaded) {
           REXLOG_INFO("[native renderer] texture memory in 10 s: {} changes seen, {} textures "
@@ -1142,6 +1155,9 @@ void Parallel::Thread() {
 }
 
 void Parallel::Render(replay::Renderer& renderer, const Frame& frame) {
+  if (renderer.DeviceLost()) {
+    return;  // the emulation draws (NfsmwNativeSkipEmulation sees no frame)
+  }
   static std::vector<replay::DrawDataCopy> data_copies;  // renderer thread only
   renderer.SetMipMode(std::clamp(REXCVAR_GET(native_renderer_mipmaps), 0, 2));
   renderer.SetApplyDataCopies(REXCVAR_GET(native_renderer_copy_draw_data));
@@ -1360,6 +1376,13 @@ struct NfsmwNativeFrameInfo {
   void* fence;    // NT handle of a shared ID3D12Fence
   uint64_t fence_value;
   uint32_t width, height;
+  // Version 2 (tools/parche_ff.py, 2026-11-29): the emulator sets version = 2
+  // and done_ready when it has the done fence of the last call open; it
+  // signals done_value on that fence after its swap read the texture.
+  uint32_t version;
+  uint32_t done_ready;
+  void* done_fence;
+  uint64_t done_value;
 };
 // Set by the emulator's IssueSwap: whether it could open the shared frame on
 // its device (the same adapter, D3D12). Until then the emulation keeps drawing
@@ -1400,8 +1423,14 @@ extern "C" __declspec(dllexport) bool NfsmwNativeFrame(NfsmwNativeFrameInfo* inf
     }
   }
   replay::SharedFrame frame;
-  if (!renderer->GetSharedFrame(frame)) {
+  const bool version2 = info->version >= 2;
+  if (!renderer->GetSharedFrame(frame, version2 && info->done_ready != 0 &&
+                                          REXCVAR_GET(native_renderer_wait_reader))) {
     return false;
+  }
+  if (version2) {
+    info->done_fence = frame.done_fence;
+    info->done_value = frame.done_value;
   }
   if (const uint64_t lag = p.swap_serial_total_.load() - p.shown_serial_.load()) {
     ++p.late_swaps_[std::min<uint64_t>(lag, 3) - 1];

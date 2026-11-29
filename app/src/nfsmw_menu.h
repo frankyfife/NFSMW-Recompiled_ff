@@ -27,6 +27,9 @@ bool AplicarUnlockAll(bool activo);
 bool NfsmwMenuPadFilter(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger,
                         int16_t left_x, int16_t left_y);
 void NfsmwMenuSetPadToggle(std::function<void()> toggle);
+// Whether the other controllers get a neutral state too: the menu is open, or
+// its buttons are still held on the first controller.
+bool NfsmwMenuBlocksPads();
 
 class NfsmwMenuDialog : public rex::ui::ImGuiDialog {
  public:
@@ -64,6 +67,4 @@ class NfsmwMenuDialog : public rex::ui::ImGuiDialog {
   bool busy_before_ = false;
   bool start_alone_ = false;  // Start went down without Back: closes on release
 
-  char gamertag_[16];  // 15 caracteres + nulo, como un gamertag de Xbox Live
-  bool gamertag_sync_ = false;
 };

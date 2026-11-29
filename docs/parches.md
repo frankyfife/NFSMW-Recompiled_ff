@@ -26,7 +26,7 @@ outdated:
 
 ### `parche_ff.py`: the fork's SDK changes
 
-By far the largest patch (about 180 KB: 140 text blocks in 27 SDK files, plus one new
+By far the largest patch (about 190 KB: 145 text blocks in 28 SDK files, plus one new
 file, `include/rex/graphics/frame_pacer.h`, copied from `tools/sdk_nuevos/`). Its header
 lists every change with the reason and the measurements. In short: floating-point
 exceptions always masked (without it the game dies with 0xC000008F before the menu);
@@ -242,7 +242,16 @@ cuanto **dos parches tocan el mismo fichero**: el segundo guarda como "original"
 fichero que ya estaba parcheado, y revertir deja el árbol en un estado que no es ni el
 de antes ni el de después.
 
-Ahora cada parche aplica y deshace por texto, y no guarda nada.
+Ahora cada parche aplica y deshace por texto. (English, 2026-11-29: until that day four
+scripts -diagnostico, anillo, gpu_fallback, presentador- still undid themselves by
+restoring their `.original` copy, and parche_desatasco.py sent the user to anillo's. That
+threw away every later patch's changes to the same file. They all revert by text now:
+each new block back to its anchor, and nothing is written unless every block is there
+exactly once. Reverted in the reverse order of CONSTRUIR.bat, all ten patches give back
+exactly SDK HEAD; tested on a throwaway copy. The `.original` copies are still made, and
+only used to remove an old version of a patch. The surest way back to a clean SDK is
+`git -C ..\rexglue-sdk checkout -- .` plus deleting the `.original` files and
+`include/rex/graphics/frame_pacer.h`.)
 
 ### Bloque a bloque, no un marcador por fichero
 

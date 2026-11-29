@@ -32,7 +32,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string_view>
 #include <map>  // VIGILANTE DE CUELGUES - la firma se ordena por id de hilo
 #include <string>
 #include <thread>
@@ -131,18 +135,33 @@ class NfsmwApp : public rex::ReXApp {
       }
     }
 
+    // This SDK only takes a folder as the game root (rex_app.cpp refuses
+    // anything else), so an ISO was a dead end: "--game_data_root does not
+    // exist: ....iso", even with game_root\ next to it (2026-11-29 review).
+    // Order now: game_root\, then the copy the Qt launcher extracted from the
+    // ISO (game_root_cache\<name of the ISO>), and for an ISO without such a
+    // copy a clear message.
+    const auto extraida = carpeta / "game_root";
+    if (std::filesystem::is_directory(extraida, ec)) {
+      paths.game_data_root = extraida;
+      return;
+    }
+    std::sort(otras.begin(), otras.end());
     if (!preferida.empty()) {
-      paths.game_data_root = preferida;
-    } else if (!otras.empty()) {
-      std::sort(otras.begin(), otras.end());
-      paths.game_data_root = otras.front();
-    } else {
-      // Sin ISO: una carpeta extraida al lado tambien vale. El parche de la
-      // ISO dejo --game_data_root aceptando las dos cosas.
-      const auto extraida = carpeta / "game_root";
-      if (std::filesystem::is_directory(extraida, ec)) {
-        paths.game_data_root = extraida;
+      otras.insert(otras.begin(), preferida);
+    }
+    for (const auto& iso : otras) {
+      const auto cache = carpeta / "game_root_cache" / iso.stem();
+      if (std::filesystem::is_directory(cache, ec)) {
+        paths.game_data_root = cache;
+        return;
       }
+    }
+    if (!otras.empty()) {
+      REXLOG_ERROR("[paths] {} is an ISO, which this build cannot read directly: start the "
+                   "game once from NFS_Most_Wanted.exe (it extracts the ISO) or extract it "
+                   "to game_root\\ next to the game.",
+                   otras.front().string());
     }
     // Si no se encuentra nada, se deja vacio a proposito: el SDK dara su
     // propio mensaje, que es mas claro que cualquiera que pusieramos aqui.
@@ -211,7 +230,11 @@ class NfsmwApp : public rex::ReXApp {
     PROCESS_POWER_THROTTLING_STATE estado = {};
     estado.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
     estado.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-    estado.StateMask = 0;  // 0 = NO ignorar la resolucion pedida
+    // Also out of EcoQoS (execution speed throttling): with the window covered
+    // or unfocused (the launcher popping up, an overlay) Windows could move the
+    // game's threads to efficiency cores (2026-11-29 review).
+    estado.ControlMask |= PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    estado.StateMask = 0;  // 0 = NO ignorar la resolucion pedida, sin EcoQoS
     SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &estado, sizeof(estado));
 #endif
 #endif
@@ -325,7 +348,11 @@ class NfsmwApp : public rex::ReXApp {
       REXLOG_DEBUG("Setting '{}' not registered yet; leaving it alone.", nombre);
       return;
     }
-    if (rex::cvar::HasNonDefaultValue(nombre)) {
+    // Only a value nobody set: an explicit setting equal to the default (for
+    // example mnk_mode = false in nfsmw.toml, or --readback_resolve=none) is
+    // the user's too. HasNonDefaultValue only compared the values and
+    // overwrote those (2026-11-29 review).
+    if (rex::cvar::GetFlagSource(nombre) != rex::cvar::Source::kDefault) {
       return;  // lo puso el usuario: no se le lleva la contraria.
     }
     if (rex::cvar::SetFlagByName(nombre, valor)) {
@@ -367,6 +394,12 @@ class NfsmwApp : public rex::ReXApp {
         std::chrono::duration<double, std::milli>(ahora - ultimo_).count();
     // Se descarta el primer intervalo y cualquiera absurdo: al reabrir el
     // overlay, el "anterior" abarca todo el rato que estuvo cerrado.
+    // F3 overlay and the Esc menu's DEBUG tab both sample once per UI frame;
+    // with both open the second call came ~0 ms after the first and the shown
+    // fps doubled. A call within 0.5 ms of the last one is the same frame.
+    if (tiene_anterior_ && dt_ms >= 0.0 && dt_ms < 0.5) {
+      return stats_;
+    }
     const bool valido = tiene_anterior_ && dt_ms > 0.0 && dt_ms < 1000.0;
 
     ultimo_ = ahora;
@@ -596,14 +629,21 @@ class NfsmwApp : public rex::ReXApp {
         return;  // pulsacion prematura: todavia no hay UI
       }
       menu_ = new NfsmwMenuDialog(drawer, NfsmwMenuDialog::Callbacks{
-          [this] { GuardarConfigDetras(); },
+          // Each change only marks the config; it is written when the menu
+          // closes (or before a restart or quit). It was rewritten on the UI
+          // thread at every toggle, which presents the frames.
+          [this] { config_sucia_ = true; },
           [this] { RelanzarJuego(); },
           [this] {
+            GuardarSiHaceFalta();
             if (window() != nullptr) {
               window()->RequestClose();
             }
           },
-          [this] { menu_ = nullptr; },
+          [this] {
+            GuardarSiHaceFalta();
+            menu_ = nullptr;
+          },
           [this] { return MuestreaFotograma(); },
       });
     } else {
@@ -611,32 +651,154 @@ class NfsmwApp : public rex::ReXApp {
     }
   }
 
+  void GuardarSiHaceFalta() {
+    if (config_sucia_) {
+      GuardarConfigDetras();
+    }
+  }
+
+  // Settings that only hold for this session: never written to nfsmw.toml.
+  // The free camera's state was saved, and with nfsmw.toml readable again a
+  // saved freecam = true took the input from the next start's title screen
+  // (2026-11-29 review). Also one-shot debug captures.
+  static bool SoloDeEstaSesion(std::string_view nombre) {
+    static constexpr std::string_view kSesion[] = {
+        "freecam",          "freecam_photo_mode", "frame_times_recording", "game_speed",
+        "render_capture_frame", "render_capture_memory", "render_census", "gpu_capture_frame",
+        "native_renderer_window"};
+    for (std::string_view s : kSesion) {
+      if (s == nombre) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The settings the Qt launcher passes on every start (launcher_window.cpp,
+  // buildArguments). Changed in the menu, they go back to the launcher
+  // through NFSMW_LAUNCHER_HANDBACK, or its arguments undid them on the next
+  // start.
+  static constexpr std::string_view kDelLanzador[] = {
+      "resolution",     "native_renderer_scale", "native_renderer_msaa",
+      "native_renderer_anisotropic", "native_renderer_mipmaps", "vsync",
+      "frame_pacing_vrr", "frame_pacing_fps",    "fullscreen",
+      "post_processing", "car_lod_highest",      "fov_scale",
+      "black_edition",  "unlock_all"};
+
   void GuardarConfigDetras() {
+    config_sucia_ = false;
     auto carpeta = rex::filesystem::GetExecutableFolder();
     if (carpeta.empty()) {
       carpeta = std::filesystem::current_path();
     }
-    rex::cvar::SaveConfig(carpeta / "nfsmw.toml");
+    // rex::cvar::SaveConfig writes every non-default value; the same, minus
+    // the session-only ones, written to a temporary file and moved over the
+    // old one (a crash while writing kept the old file).
+    std::string contenido = "# Auto-generated cvar configuration\n";
+    {
+      std::istringstream lineas(rex::cvar::SerializeToTOML());
+      std::string linea;
+      while (std::getline(lineas, linea)) {
+        const auto igual = linea.find(" = ");
+        if (igual != std::string::npos && SoloDeEstaSesion(linea.substr(0, igual))) {
+          continue;
+        }
+        contenido += linea + "\n";
+      }
+    }
+    const auto destino = carpeta / "nfsmw.toml";
+    const auto temporal = carpeta / "nfsmw.toml.tmp";
+    {
+      std::ofstream f(temporal, std::ios::binary | std::ios::trunc);
+      f << contenido;
+      if (!f) {
+        REXLOG_ERROR("[menu] could not write {}", temporal.string());
+        return;
+      }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temporal, destino, ec);
+    if (ec) {
+      REXLOG_ERROR("[menu] could not replace {}: {}", destino.string(), ec.message());
+      return;
+    }
+    REXLOG_INFO("[menu] saved the settings to {}", destino.string());
+    DevolverAlLanzador(false);
+  }
+
+  // Started by the Qt launcher: the settings the launcher owns that were
+  // changed in this session (source = runtime), and whether a restart was
+  // asked for, go to the file it named. It applies them to its own settings
+  // after the game exits, and starts the game again for a restart.
+  bool DevolverAlLanzador(bool reiniciar) {
+    const char* ruta = std::getenv("NFSMW_LAUNCHER_HANDBACK");
+    if (!ruta || !*ruta) {
+      return false;
+    }
+    std::string contenido;
+    for (std::string_view nombre : kDelLanzador) {
+      if (rex::cvar::GetFlagInfo(nombre) != nullptr &&
+          rex::cvar::GetFlagSource(nombre) == rex::cvar::Source::kRuntime) {
+        contenido += std::string(nombre) + "=" + rex::cvar::GetFlagByName(nombre) + "\n";
+      }
+    }
+    if (reiniciar) {
+      contenido += "restart=true\n";
+    }
+    std::ofstream f(std::filesystem::u8path(ruta), std::ios::binary | std::ios::trunc);
+    f << contenido;
+    if (!f) {
+      REXLOG_ERROR("[menu] could not write the launcher's hand-back file {}", ruta);
+      return false;
+    }
+    return true;
   }
 
   void RelanzarJuego() {
     GuardarConfigDetras();
+    // From the Qt launcher: it restarts the game itself, with its own
+    // arguments updated from the menu (the native renderer, the game folder,
+    // HIGH priority). Restarting from here started the game without any
+    // arguments: no native renderer, normal priority, and the launcher took
+    // the exit for the end of the game.
+    if (DevolverAlLanzador(true)) {
+      if (window() != nullptr) {
+        window()->RequestClose();
+      }
+      return;
+    }
 #if defined(_WIN32)
     const auto exe = rex::filesystem::GetExecutablePath();
     if (!exe.empty()) {
-      const std::wstring ruta = exe.wstring();
+      // Started without the launcher: the same arguments again (everything
+      // after the program name on this process's command line), at the same
+      // priority.
+      std::wstring linea = GetCommandLineW();
+      size_t resto = 0;
+      if (!linea.empty() && linea[0] == L'"') {
+        resto = linea.find(L'"', 1);
+        resto = resto == std::wstring::npos ? linea.size() : resto + 1;
+      } else {
+        resto = linea.find(L' ');
+        resto = resto == std::wstring::npos ? linea.size() : resto;
+      }
+      std::wstring comando = L"\"" + exe.wstring() + L"\"" + linea.substr(resto);
+      STARTUPINFOW si = {};
+      si.cb = sizeof(si);
+      PROCESS_INFORMATION pi = {};
       const std::wstring carpeta = exe.parent_path().wstring();
-      const INT_PTR resultado = reinterpret_cast<INT_PTR>(ShellExecuteW(
-          nullptr, L"open", ruta.c_str(), nullptr, carpeta.c_str(), SW_SHOWNORMAL));
-      if (resultado > 32) {
-        // El proceso nuevo arranca con el toml recien guardado; este se cierra.
+      if (CreateProcessW(exe.wstring().c_str(), comando.data(), nullptr, nullptr, FALSE,
+                         GetPriorityClass(GetCurrentProcess()), nullptr, carpeta.c_str(), &si,
+                         &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
         if (window() != nullptr) {
           window()->RequestClose();
         }
         return;
       }
-      REXLOG_ERROR("[menu] could not relaunch the game (ShellExecuteW = {}); keeping "
-                   "what was applied, restart it manually.", int32_t(resultado));
+      REXLOG_ERROR("[menu] could not relaunch the game ({}); keeping what was applied, "
+                   "restart it manually.", uint32_t(GetLastError()));
     } else {
       REXLOG_ERROR("[menu] no executable path; restart the game manually.");
     }
@@ -644,6 +806,8 @@ class NfsmwApp : public rex::ReXApp {
     REXLOG_WARN("[menu] restart the game manually to apply the changes.");
 #endif
   }
+
+  bool config_sucia_ = false;
 
   rex::ui::FrameStats stats_{};
   std::chrono::steady_clock::time_point ultimo_{};

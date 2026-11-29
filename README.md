@@ -209,8 +209,11 @@ and with this fork's options; the game gets no input while it is open.
 *Restore defaults* puts back V-Sync, G-Sync / FreeSync, both fields of view, the free
 camera, game speed, anisotropic filtering, MSAA, mipmaps, post-processing and car detail;
 fullscreen, frame rate, resolution and the content options keep the launcher's values.
-Changes to settings the launcher also has are overridden on its next start; game speed,
-the free camera's field of view and the gamertag stay in `nfsmw.toml`.
+Changes to settings the launcher also has go back to the launcher when the game exits,
+and it keeps them (since 2026-11-29; before, its arguments undid them on the next start).
+*Apply and restart* lets the launcher start the game again with them. The free camera's
+field of view stays in `nfsmw.toml`. Settings for one session only (the free camera and
+photo mode, game speed, frame time recording) are not saved.
 
 ### A launcher that is pleasant to use
 

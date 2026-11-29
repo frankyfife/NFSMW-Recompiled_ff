@@ -192,15 +192,20 @@ def main():
         return 0
 
     if args.revertir:
-        # La copia de seguridad de este fichero la hace parche_anillo.py, que es
-        # quien lo toca primero. Restaurarla aqui se llevaria por delante su
-        # instrumentacion, asi que se manda al que corresponde.
-        print("  Este parche va encima de parche_anillo.py y comparte con el la")
-        print("  copia de seguridad, asi que se deshace desde alli:")
-        print(r"    py -3 tools\parche_anillo.py --revertir")
-        print()
-        print("  Y si quieres la instrumentacion pero sin el desatasco, ejecuta")
-        print(r"  despues tools\parche_anillo.py otra vez.")
+        # By text (2026-11-29): the new block back to the anchor, so
+        # parche_anillo.py can then be reverted by text too. Before, this sent
+        # the user to parche_anillo.py, which restored its .original copy and
+        # took every later change to this file with it.
+        txt = f.read_text(encoding="utf-8")
+        if NUEVO not in txt:
+            print(f"[ok] {f.name}: el desatasco no estaba puesto")
+            return 0
+        if txt.count(NUEVO) != 1:
+            print(f"[ERROR] {f.name}: el bloque del desatasco aparece {txt.count(NUEVO)} veces.")
+            print("        No toco nada. Revierte antes los parches posteriores.")
+            return 1
+        f.write_text(txt.replace(NUEVO, ANCLA), encoding="utf-8")
+        print(f"[ok] Desatasco quitado de {f.name}")
         return 0
 
     txt = f.read_text(encoding="utf-8")

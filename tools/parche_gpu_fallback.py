@@ -226,6 +226,30 @@ def localizar_sdk():
              "        Se busca en ..\\rexglue-sdk y en .\\sdk")
 
 
+def revertir_por_texto(f, pares):
+    """Undo by text: every new block back to its anchor. Nothing is written
+    unless every block of the file is there exactly once (a later patch may
+    have changed one: revert that one first). Restoring the .original copy,
+    as before 2026-11-29, also threw away what later patches had added to the
+    same file."""
+    txt = f.read_text(encoding="utf-8")
+    if not any(nuevo in txt for _, _, nuevo in pares):
+        print(f"[ok] {f.name}: no estaba aplicado")
+        return True
+    for nombre, _, nuevo in pares:
+        n = txt.count(nuevo)
+        if n != 1:
+            print(f"[ERROR] {f.name}: el bloque '{nombre}' aparece {n} veces, esperaba 1.")
+            print("        No toco nada. Revierte antes los parches posteriores, o deja el")
+            print("        SDK limpio con: git -C <sdk> checkout -- <fichero>")
+            return False
+    for _, ancla, nuevo in pares:
+        txt = txt.replace(nuevo, ancla)
+    f.write_text(txt, encoding="utf-8")
+    print(f"[ok] Revertido {f.name}")
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(add_help=True)
     p.add_argument("--estado", action="store_true")
@@ -243,11 +267,8 @@ def main():
         return 0
 
     if args.revertir:
-        if original.exists():
-            shutil.copy2(original, f)
-            print("[ok] Restaurado desde .original")
-        else:
-            print("[aviso] No hay .original que restaurar.")
+        if not revertir_por_texto(f, [("eleccion de adaptador", ANCLA, NUEVO)]):
+            return 1
         return 0
 
     if puesto:

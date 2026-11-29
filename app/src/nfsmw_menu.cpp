@@ -263,6 +263,8 @@ void FeedPad(ImGuiIO& io) {
 }
 }  // namespace
 
+bool NfsmwMenuBlocksPads() { return g_menu_open.load() || g_pad_hold.load(); }
+
 bool NfsmwMenuPadFilter(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger,
                         int16_t left_x, int16_t left_y) {
   g_pad_buttons.store(buttons);
@@ -763,22 +765,9 @@ void NfsmwMenuDialog::OnDraw(ImGuiIO& io) {
     ImGui::TextUnformatted("XBOX LIVE (SIMULATED)");
     ImGui::Spacing();
 
-    if (!gamertag_sync_) {
-      const auto actual = CvarS("user_profile_name");
-      std::memset(gamertag_, 0, sizeof(gamertag_));
-      const size_t copia = std::min<size_t>(actual.size(), sizeof(gamertag_) - 1);
-      std::copy(actual.begin(), actual.begin() + copia, gamertag_);
-      gamertag_sync_ = true;
-    }
-    ImGui::SetNextItemWidth(340.0f);
-    if (ImGui::InputText("Profile gamertag", gamertag_, sizeof(gamertag_))) {
-      rex::cvar::SetFlagByName("user_profile_name", gamertag_);
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-      Persistir();
-    }
-    MarcaVivo("live: the game reads it every time it asks for the profile");
-
+    // The gamertag field is gone (2026-11-29): it edited user_profile_name,
+    // a setting that exists nowhere (the SDK names the profile "User"), so
+    // typing changed nothing although it said "live".
     ImGui::TextColored(
         ImColor(kTextoAtenuado),
         "Simulated session: user 0 signed in, Gold membership, XUID 0x00B13EBABEBABEBE, "
@@ -936,7 +925,6 @@ void NfsmwMenuDialog::OnDraw(ImGuiIO& io) {
     if (ExisteCvar("game_speed")) {
       FilaDebug("Game speed", CvarS("game_speed"));
     }
-    FilaDebug("Gamertag", CvarS("user_profile_name"));
     FilaDebug("Black Edition", CvarS("black_edition"));
     FilaDebug("Unlock everything", CvarS("unlock_all"));
     if (ExisteCvar("grant_user_privileges")) {

@@ -2,6 +2,84 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
+## [ff fork] - 2026-11-29: fixes from the static check
+
+The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
+
+### Fixed
+
+- **Settings saved from the Esc menu are read again.**
+  - String values are now escaped for TOML (`parche_ff.py`, SDK `cvar.cpp`). The
+    launcher's Windows paths had made `nfsmw.toml` unreadable, and the game dropped the
+    whole file on every start since 2026-10-02.
+  - Session-only settings are no longer saved: the free camera, photo mode, game speed,
+    frame time recording and one-shot captures.
+  - The file is written when the menu closes, not at every toggle, and through a
+    temporary file.
+  - Tested: the saved file parses, and it has no free camera values.
+- **The free camera only takes the input while it really runs.** The setting alone took
+  pad and keyboard from the game, even in the front end. Other controllers (user 1-3)
+  get a neutral state while the menu is open or the camera runs; they used to drive the
+  car behind them.
+- **The launcher keeps the Esc menu's changes.** Settings it passes itself (resolution,
+  render scale, MSAA, anisotropic filtering, mipmaps, V-Sync, G-Sync mode, frame rate,
+  fullscreen, post-processing, car detail, field of view, Black Edition, unlock all) go
+  back to it through `logs\menu_changes.ini`; its arguments used to undo them on the
+  next start.
+- **APPLY AND RESTART.** Started from the launcher, the launcher now starts the game
+  again with its updated arguments. Started without it, the game starts itself again
+  with its own command line and priority. Before, it restarted without any arguments:
+  no native renderer, normal priority, and the launcher took it for the end of the game.
+- **XMA: clicks lost with `xma_canary_fixes`.** A decoder pass that started without
+  input threw away the rest of the frame it had just written. That was the cause of the
+  6 of 20 missing clicks in October. Measured: 20 of 20 clicks, all 45 ms, in two runs.
+- **Native renderer:**
+  - A resolve destination that changes size is released only after the GPU is done
+    with it (it was released at once).
+  - RTV and DSV descriptors are reused through free lists, with a bound check.
+  - Textures, render targets and resolve destinations unused for 2 minutes are released,
+    so video memory no longer grows all session.
+  - Textures that failed to load are tried again.
+  - The small-resolve readback uses one buffer per frame set.
+  - The per-frame texture check is guarded against freed guest pages.
+  - After a device removal the emulation draws again, instead of a frozen frame.
+  - A missing first render target gets a null RTV (an uninitialized handle was bound).
+  - The renderer object outlives static destruction at exit.
+  - The video rule no longer marks unrelated textures as dynamic.
+  - Measured: driving without a frame limit, the first 10 s windows released 23, 103 and
+    90 textures; no new glitches.
+- **Native frame hand-over.** The emulator signals when its swap has read a shared
+  texture, and the renderer waits for that before drawing into it again (3 textures in
+  turn). A renderer 3 frames ahead could overwrite a texture still being read. Measured:
+  no loss (355 fps with the wait, 335 without, same drive). An adapter that cannot open
+  the native frame is no longer asked every swap; each request waited up to 50 ms.
+- **Smaller fixes:**
+  - The startup defaults only fill settings nobody set; an explicit
+    `mnk_mode = false` or `--readback_resolve=none` was overwritten.
+  - `nfsmw.exe` next to an ISO uses `game_root\` or the launcher's extracted copy (the
+    SDK cannot read an ISO), or names the problem.
+  - The fps readout no longer doubles with F3 and the Esc DEBUG tab open together.
+  - The free camera binds to the player's view (1), not to the first camera seen.
+  - Render capture no longer follows non-pointer arguments into unmapped memory.
+  - The crash log is written by a thread of its own (after a stack overflow, or a fault
+    inside the report, it hung or wrote nothing) next to the executable.
+  - `interrupt_global_lock` takes effect on restart; switched live, two interrupts could
+    run together.
+  - Cvar pending values outlive the registrars at exit.
+  - The `[xma]` statistics skip idle contexts.
+  - Windows' EcoQoS throttling is switched off for the game.
+- **Removed:** the gamertag field of the Esc menu; its setting existed nowhere.
+- **Build tools:**
+  - `tools/dev/*.bat` report cmake's exit code instead of findstr's.
+  - `sdkbuild.bat` builds the game in `app\`; it ran at the repository root and always
+    failed.
+  - The scripts use paths relative to the repository.
+  - `e2e_check.py` also checks that every modified SDK file belongs to a patch script.
+  - diagnostico, anillo, desatasco, gpu_fallback and presentador revert by text. Their
+    `.original` copies threw away later patches. Tested: all ten patches applied and
+    reverted in reverse order give back SDK HEAD exactly.
+  - `CONSTRUIR.bat` names the git reset on an SDK build failure.
+
 ## [ff fork] - 2026-11-10
 
 ### Fixed

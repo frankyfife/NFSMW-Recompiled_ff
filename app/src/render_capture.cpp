@@ -33,6 +33,9 @@
 //   address, u32 size, then the bytes; to be applied before that draw (it is
 //   written later in the file).
 #include <atomic>
+#if defined(_WIN32)
+#include <excpt.h>
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -55,6 +58,21 @@ REXCVAR_DEFINE_BOOL(render_capture_memory, true, "Debug",
                     "(capture_snap_<frame>.bin) and the data each draw uses, for tools/replay");
 
 namespace {
+
+// Reads guest memory that may not be mapped.
+bool GuardedCopy(uint8_t* out, const uint8_t* in, size_t size) {
+#if defined(_WIN32)
+  __try {
+    std::memcpy(out, in, size);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+#else
+  std::memcpy(out, in, size);
+  return true;
+#endif
+}
 
 // Register shadow of the D3D device: Xenos register range -> device offset.
 struct ShadowGroup {
@@ -319,10 +337,14 @@ void RenderCaptureCall(int entry, const char* name, const uint32_t* args, uint32
     // Resolve / clear: what the pointer arguments point to (rect, texture,
     // point, clear color ...), 64 bytes each.
     for (uint32_t i = 2; i < 8; ++i) {
-      if (args[i] >= 0x40000000u && args[i] < 0xFFFF0000u) {
+      // A value in the pointer range is not always a pointer (Clear's color,
+      // 0x80808080): copy under a fault guard and skip what cannot be read
+      // (2026-11-29 review; reading it crashed the game).
+      uint8_t copy[64];
+      if (args[i] >= 0x40000000u && args[i] < 0xFFFF0000u && GuardedCopy(copy, base + args[i], 64)) {
         const uint32_t obj[5] = {kMagicObject, sequence, 0x100 + i, args[i], 64};
         std::fwrite(obj, sizeof(obj), 1, g_file);
-        std::fwrite(base + args[i], 1, 64, g_file);
+        std::fwrite(copy, 1, 64, g_file);
       }
     }
     return;

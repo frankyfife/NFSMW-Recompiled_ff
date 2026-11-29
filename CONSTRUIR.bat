@@ -254,10 +254,11 @@ popd
 if not "!SALIDA!"=="0" (
     echo [ERROR] Fallo la compilacion del SDK con codigo !SALIDA!
     echo.
-    echo Para dejar el SDK como estaba:
-    echo     %PY% tools\parche_anillo.py --revertir
-    echo     %PY% tools\parche_diagnostico.py --revertir
-    echo     %PY% tools\parche_gpu_fallback.py --revertir
+    echo Para dejar el SDK como estaba (git; los --revertir de cada parche
+    echo restauran copias .original y, en otro orden que el inverso, pierden
+    echo los cambios de los parches posteriores):
+    echo     git -C "%SDK%" checkout -- .
+    echo     git -C "%SDK%" clean -f -- "*.original" include/rex/graphics/frame_pacer.h
     goto fin
 )
 echo.

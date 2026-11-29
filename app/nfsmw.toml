@@ -71,8 +71,6 @@ render_target_path_d3d12 = "rtv"
 #      4  = 7680x4320 internal  (16x the pixels)
 #  - anisotropic_override: 0=off, 3=4x, 4=8x, 5=16x (applies without restart).
 #  - swap_post_effect: "none" | "fxaa" | "fxaa_extreme" (the engine's post AA).
-#  - user_profile_name: gamertag of the simulated Xbox Live profile (editable
-#    in the ESC menu, GAME tab).
 #
 #  The launcher's arguments win over this: to try this file, start nfsmw.exe
 #  directly (or from a .bat) without --resolution / --resolution_scale.

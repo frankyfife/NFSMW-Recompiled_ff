@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <map>
@@ -89,6 +90,10 @@ struct SharedFrame {
   HANDLE fence = nullptr;
   uint64_t fence_value = 0;
   uint32_t width = 0, height = 0;
+  // Signalled by the reader with done_value once it has read the texture
+  // (see GetSharedFrame).
+  HANDLE done_fence = nullptr;
+  uint64_t done_value = 0;
 };
 
 // One part of a texture's data to untile into upload memory: block rows
@@ -120,6 +125,9 @@ struct RendererStats {
   // Since the start: textures whose memory the game rewrites all the time
   // (videos), whose changes are taken at once (see GetTexture).
   uint64_t textures_dynamic_total = 0;
+  // Since the start: textures, render targets and resolve destinations given
+  // back after not being used for a while (EvictUnused).
+  uint64_t evicted_total = 0;
   // Since the start: draws whose recorded vertex data differed from memory
   // when the renderer got to them (each one a glitch before), and the bytes.
   uint64_t draw_data_differed_total = 0, draw_data_differed_bytes_total = 0;
@@ -197,11 +205,15 @@ class Renderer {
   // Output for another device: copies of the front buffer in shared textures.
   bool CreateSharedOutput(uint32_t width, uint32_t height);
   bool PresentToShared(uint32_t front_buffer_base);
-  // Thread-safe: the latest complete frame.
-  bool GetSharedFrame(SharedFrame& frame);
+  // Thread-safe: the latest complete frame. reader_signals: the reader has
+  // the done fence open and signals frame.done_value after reading, so the
+  // texture is not drawn into again before that.
+  bool GetSharedFrame(SharedFrame& frame, bool reader_signals);
   // Thread-safe and without the lock: whether a frame was shared yet (the
   // emulator asks at every draw packet and shader load).
   bool HasSharedFrame() const { return shared_frame_ready_.load(std::memory_order_acquire); }
+  // The device was removed: nothing is drawn any more (Submit sets it).
+  bool DeviceLost() const { return device_lost_.load(std::memory_order_acquire); }
   // The native renderer was switched off: no frame to show until the next
   // PresentToShared (the one there is from before the switch).
   void InvalidateShared() {
@@ -258,6 +270,7 @@ class Renderer {
     stats_.textures_changes_deferred = kept.textures_changes_deferred;
     stats_.textures_reloaded_total = kept.textures_reloaded_total;
     stats_.textures_dynamic_total = kept.textures_dynamic_total;
+    stats_.evicted_total = kept.evicted_total;
     stats_.draw_data_differed_total = kept.draw_data_differed_total;
     stats_.draw_data_differed_bytes_total = kept.draw_data_differed_bytes_total;
     stats_.draws_stride_mismatch_total = kept.draws_stride_mismatch_total;
@@ -355,6 +368,29 @@ class Renderer {
   uint32_t view_increment_ = 0, sampler_increment_ = 0, rtv_increment_ = 0, dsv_increment_ = 0;
   ComPtr<ID3D12DescriptorHeap> staging_heap_, rtv_heap_, dsv_heap_;
   uint32_t staging_used_ = 0, rtv_used_ = 0, dsv_used_ = 0;
+  // RTV / DSV places given back (FreeRtv / FreeDsv, after the GPU is done);
+  // before 2026-11-29 every new render target or resolve destination took a
+  // new place and the heaps (4096 / 1024) could overflow in a long session.
+  static constexpr uint32_t kRtvHeapSize = 4096, kDsvHeapSize = 1024;
+  std::vector<uint32_t> rtv_free_, dsv_free_;
+  uint32_t AllocateRtv();  // UINT32_MAX when the heap is full
+  uint32_t AllocateDsv();
+  D3D12_CPU_DESCRIPTOR_HANDLE RtvHandle(uint32_t index) const;
+  D3D12_CPU_DESCRIPTOR_HANDLE DsvHandle(uint32_t index) const;
+  D3D12_CPU_DESCRIPTOR_HANDLE NullRtv();  // created on first use
+  D3D12_CPU_DESCRIPTOR_HANDLE null_rtv_{};
+  // A texture no longer used: its resource and heap block and RTVs are given
+  // back once the GPU finished the commands recorded so far.
+  void RetireHostTexture(std::unique_ptr<HostTexture> texture);
+  // Every kEvictCheckFrames frames: textures, render targets and resolve
+  // destinations unused for kEvictAfterSeconds are retired, and textures that
+  // failed to load are tried again (they were cached as failed for good).
+  // Time, not frames: uncapped, 14400 frames were only ~40 s.
+  void EvictUnused();
+  static constexpr uint64_t kEvictCheckFrames = 600;
+  static constexpr double kEvictAfterSeconds = 120.0;
+  // (frame_, time) at each check, to find the frame from kEvictAfterSeconds ago.
+  std::deque<std::pair<uint64_t, std::chrono::steady_clock::time_point>> evict_marks_;
   D3D12_CPU_DESCRIPTOR_HANDLE null_srv_2d_array_{}, null_srv_3d_{}, null_srv_cube_{};
   D3D12_GPU_DESCRIPTOR_HANDLE shared_memory_table_{};
   // Sampler descriptor ranges by their parameters.
@@ -487,8 +523,13 @@ class Renderer {
     ComPtr<ID3D12Resource> texture;
     HANDLE handle = nullptr;
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
+    // The frame value it was handed out with to a reader that signals the
+    // done fence; the queue waits for that before drawing into it again.
+    uint64_t handed_value = 0;
   };
   SharedOutput shared_outputs_[kSharedOutputs];
+  ComPtr<ID3D12Fence> shared_done_fence_;
+  HANDLE shared_done_fence_handle_ = nullptr;
   ComPtr<ID3D12Fence> shared_fence_;
   HANDLE shared_fence_handle_ = nullptr;
   uint64_t shared_fence_value_ = 0;
@@ -497,6 +538,7 @@ class Renderer {
   uint32_t shared_latest_ = 0;
   uint64_t shared_latest_value_ = 0;
   std::atomic<bool> shared_frame_ready_{false};
+  std::atomic<bool> device_lost_{false};
   uint32_t window_width_ = 0, window_height_ = 0;
 
   RendererStats stats_;

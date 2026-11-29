@@ -55,12 +55,17 @@ class LauncherWindow final : public QMainWindow {
   void play();
   void onGameFinished(int exitCode, QProcess::ExitStatus status);
   QString searchLog(const QStringList& needles, bool firstOnly) const;
+  // Settings changed in the game's Esc menu that this launcher passes too, and
+  // a restart request, read back from handbackFile_ after the game exits.
+  // Returns whether the game asked to be started again.
+  bool importMenuChanges();
 
   QString root_;
   QString gameExe_;
   QString logDir_;
   QString settingsFile_;
   QString runLog_;
+  QString handbackFile_;
   bool loading_ = true;
 
   Hero* hero_ = nullptr;

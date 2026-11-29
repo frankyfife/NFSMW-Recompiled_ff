@@ -158,7 +158,11 @@ extern "C" REX_FUNC(sub_82167640) {
   const uint32_t director = ctx.r3.u32;
   const uint32_t view = Load32(base, director + kDirectorView);
   std::unique_lock<std::mutex> lock(g_mutex);
-  if (g_player_view == UINT32_MAX) {
+  // The player's view is 1 (docs/FREECAM.md; every log so far). Binding to
+  // the first director seen, whatever its view, could pick another view for
+  // the whole session (2026-11-29 review).
+  constexpr uint32_t kPlayerView = 1;
+  if (g_player_view == UINT32_MAX && view == kPlayerView) {
     g_player_view = view;
     REXLOG_INFO("[freecam] player camera director {:08X}, view {}", director, view);
   }
@@ -274,7 +278,17 @@ void Store16(uint8_t* base, uint32_t address, int16_t value) {
 }  // namespace
 
 extern "C" __declspec(dllexport) void NfsmwInputFilter(uint32_t user_index, int16_t* values) {
+  // Whether the free camera really runs: the cvar alone (switched on in the
+  // front end, or saved in nfsmw.toml) took all input from the game where no
+  // debug camera runs (2026-11-29 review).
+  const bool camera_running = REXCVAR_GET(freecam) && g_debug_frames.load() > 0;
   if (user_index != 0) {
+    // Another controller (a second pad, or a virtual duplicate from Steam
+    // Input / DS4Windows): it does not drive the menu or the camera, but it
+    // must not drive the car behind them either.
+    if (NfsmwMenuBlocksPads() || camera_running) {
+      std::fill(values, values + 7, int16_t(0));
+    }
     return;
   }
   // The settings menu (Back + Start) first: while it is open, or the buttons
@@ -326,7 +340,7 @@ extern "C" __declspec(dllexport) void NfsmwInputFilter(uint32_t user_index, int1
                                (uint64_t(uint16_t(values[2])) << 32));
   g_pad_sticks.store(uint64_t(uint16_t(values[3])) | (uint64_t(uint16_t(values[4])) << 16) |
                      (uint64_t(uint16_t(values[5])) << 32) | (uint64_t(uint16_t(values[6])) << 48));
-  if (REXCVAR_GET(freecam)) {
+  if (camera_running) {
     std::fill(values, values + 7, int16_t(0));
   }
 }

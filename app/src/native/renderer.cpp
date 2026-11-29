@@ -217,6 +217,18 @@ uint64_t SampledHash(const uint8_t* memory, uint32_t address, uint32_t size) {
   return HashFinish(h);
 }
 
+// The per-frame check of a texture already loaded: its guest pages can be
+// decommitted between recording and drawing, and this read was the only
+// unguarded one (2026-11-29 review).
+bool GuardedSampledHash(const uint8_t* memory, uint32_t address, uint32_t size, uint64_t* hash) {
+  __try {
+    *hash = SampledHash(memory, address, size);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
 // texture_util::GetTiledOffset2D/3D (rexruntime.dll), here so they inline:
 // they were called once per block across the DLL boundary.
 inline int32_t TiledOffset2D(int32_t x, int32_t y, uint32_t pitch, uint32_t bpb_log2) {
@@ -447,10 +459,12 @@ struct Renderer::RenderTarget {
   ComPtr<ID3D12Resource> resource;
   D3D12_RESOURCE_STATES state;
   D3D12_CPU_DESCRIPTOR_HANDLE view;  // RTV or DSV
+  uint32_t view_index = UINT32_MAX;  // in the RTV or DSV heap (FreeRtv / FreeDsv)
   DXGI_FORMAT view_format;           // RTV / DSV format
   DXGI_FORMAT srv_format;            // for resolving
   uint32_t width, height, samples;
   bool depth;
+  uint64_t last_used_frame = 0;  // EvictUnused
 };
 
 struct Renderer::HostTexture {
@@ -462,6 +476,8 @@ struct Renderer::HostTexture {
   bool is_3d = false;  // array_size is the depth then
   uint32_t host_swizzle = kSwizzleRGBA;
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtvs;  // resolve destinations, per slice
+  std::vector<uint32_t> rtv_indices;              // their places in the RTV heap
+  uint64_t last_used_frame = 0;                   // EvictUnused
   // Guest textures in the running game: the memory they were loaded from and
   // a sampled hash of it, compared once per frame.
   uint32_t check_address = 0, check_size = 0;
@@ -478,7 +494,10 @@ struct Renderer::HostTexture {
   // they were last written in.
   uint32_t guest_fetch[6] = {};
   uint64_t resolved_frame = 0;
-  ComPtr<ID3D12Resource> readback;  // for WriteBackSmallResolves
+  // For WriteBackSmallResolves, one per frame set: the CPU reads one set's
+  // copy while the GPU may write the other's (one shared buffer could be read
+  // while the next frame's copy was landing in it).
+  ComPtr<ID3D12Resource> readback[2];
 };
 
 struct Renderer::Pipeline {
@@ -759,6 +778,143 @@ uint8_t* Renderer::AllocateUpload(uint32_t size, uint32_t alignment,
   return upload_mapping_ + aligned;
 }
 
+uint32_t Renderer::AllocateRtv() {
+  if (!rtv_free_.empty()) {
+    const uint32_t index = rtv_free_.back();
+    rtv_free_.pop_back();
+    return index;
+  }
+  return rtv_used_ < kRtvHeapSize ? rtv_used_++ : UINT32_MAX;
+}
+
+uint32_t Renderer::AllocateDsv() {
+  if (!dsv_free_.empty()) {
+    const uint32_t index = dsv_free_.back();
+    dsv_free_.pop_back();
+    return index;
+  }
+  return dsv_used_ < kDsvHeapSize ? dsv_used_++ : UINT32_MAX;
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE Renderer::RtvHandle(uint32_t index) const {
+  D3D12_CPU_DESCRIPTOR_HANDLE handle = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+  handle.ptr += size_t(index) * rtv_increment_;
+  return handle;
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE Renderer::NullRtv() {
+  if (!null_rtv_.ptr) {
+    const uint32_t index = AllocateRtv();
+    if (index != UINT32_MAX) {
+      null_rtv_ = RtvHandle(index);
+      D3D12_RENDER_TARGET_VIEW_DESC desc = {};
+      desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+      device_->CreateRenderTargetView(nullptr, &desc, null_rtv_);
+    }
+  }
+  return null_rtv_;
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE Renderer::DsvHandle(uint32_t index) const {
+  D3D12_CPU_DESCRIPTOR_HANDLE handle = dsv_heap_->GetCPUDescriptorHandleForHeapStart();
+  handle.ptr += size_t(index) * dsv_increment_;
+  return handle;
+}
+
+void Renderer::RetireHostTexture(std::unique_ptr<HostTexture> texture) {
+  if (!texture) {
+    return;
+  }
+  if (texture->resource) {
+    release_after_flush_.push_back(std::move(texture->resource));
+  }
+  for (ComPtr<ID3D12Resource>& readback : texture->readback) {
+    if (readback) {
+      release_after_flush_.push_back(std::move(readback));
+    }
+  }
+  const TextureBlock block = texture->block;
+  std::vector<uint32_t> rtvs = std::move(texture->rtv_indices);
+  AfterCompletion([this, block, rtvs = std::move(rtvs)]() {
+    if (block.heap != UINT32_MAX) {
+      FreeTextureBlock(block);
+    }
+    rtv_free_.insert(rtv_free_.end(), rtvs.begin(), rtvs.end());
+  });
+}
+
+void Renderer::EvictUnused() {
+  if (frame_ % kEvictCheckFrames != 0) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  evict_marks_.emplace_back(frame_, now);
+  // The newest mark at least kEvictAfterSeconds old gives the frame number;
+  // older marks are no longer needed.
+  uint64_t oldest = 0;
+  while (!evict_marks_.empty() &&
+         std::chrono::duration<double>(now - evict_marks_.front().second).count() >=
+             kEvictAfterSeconds) {
+    oldest = evict_marks_.front().first;
+    if (evict_marks_.size() > 1 &&
+        std::chrono::duration<double>(now - evict_marks_[1].second).count() >=
+            kEvictAfterSeconds) {
+      evict_marks_.pop_front();
+      continue;
+    }
+    break;
+  }
+  if (!oldest) {
+    return;
+  }
+  for (auto it = guest_textures_.begin(); it != guest_textures_.end();) {
+    HostTexture* texture = it->second.get();
+    if (!texture) {
+      it = guest_textures_.erase(it);  // failed before: try again when drawn
+      continue;
+    }
+    if (texture->last_used_frame < oldest) {
+      dynamic_textures_.erase(it->first);
+      RetireHostTexture(std::move(it->second));
+      it = guest_textures_.erase(it);
+      ++stats_.evicted_total;
+      continue;
+    }
+    ++it;
+  }
+  for (auto it = render_targets_.begin(); it != render_targets_.end();) {
+    RenderTarget* rt = it->second.get();
+    if (rt->last_used_frame < oldest) {
+      release_after_flush_.push_back(std::move(rt->resource));
+      const uint32_t index = rt->view_index;
+      const bool depth = rt->depth;
+      AfterCompletion([this, index, depth]() {
+        if (index != UINT32_MAX) {
+          (depth ? dsv_free_ : rtv_free_).push_back(index);
+        }
+      });
+      it = render_targets_.erase(it);
+      ++stats_.evicted_total;
+      continue;
+    }
+    ++it;
+  }
+  for (auto it = resolved_.begin(); it != resolved_.end();) {
+    HostTexture* texture = it->second.get();
+    if (texture && std::max(texture->resolved_frame, texture->last_used_frame) < oldest) {
+      const uint32_t base = it->first;
+      resolve_order_.erase(std::remove(resolve_order_.begin(), resolve_order_.end(), base),
+                           resolve_order_.end());
+      RetireHostTexture(std::move(it->second));
+      it = resolved_.erase(it);
+      ++stats_.evicted_total;
+      continue;
+    }
+    ++it;
+  }
+}
+
 D3D12_GPU_DESCRIPTOR_HANDLE Renderer::AllocateViews(uint32_t count,
                                                     D3D12_CPU_DESCRIPTOR_HANDLE& cpu) {
   cpu = view_heap_->GetCPUDescriptorHandleForHeapStart();
@@ -851,6 +1007,10 @@ bool Renderer::Submit(bool wait_for_all) {
   HRESULT removed = device_->GetDeviceRemovedReason();
   if (FAILED(removed)) {
     std::fprintf(stderr, "device removed: %08X\n", unsigned(removed));
+    // No more frames from here: the emulation draws again instead of the
+    // last native frame standing still (2026-11-29 review).
+    device_lost_.store(true, std::memory_order_release);
+    InvalidateShared();
     return false;
   }
   BeginList();
@@ -996,6 +1156,7 @@ Renderer::RenderTarget* Renderer::GetRenderTarget(uint32_t edram_base, uint32_t 
                        (uint64_t(msaa) << 6) | (uint64_t(format) << 1) | uint64_t(depth);
   auto it = render_targets_.find(key);
   if (it != render_targets_.end()) {
+    it->second->last_used_frame = frame_;
     return it->second.get();
   }
   auto rt = std::make_unique<RenderTarget>();
@@ -1034,9 +1195,15 @@ Renderer::RenderTarget* Renderer::GetRenderTarget(uint32_t edram_base, uint32_t 
     std::fprintf(stderr, "render target %ux%u x%u failed\n", rt->width, rt->height, rt->samples);
     return nullptr;
   }
+  rt->view_index = depth ? AllocateDsv() : AllocateRtv();
+  if (rt->view_index == UINT32_MAX) {
+    std::fprintf(stderr, "no %s descriptor left for a render target\n", depth ? "DSV" : "RTV");
+    release_after_flush_.push_back(std::move(rt->resource));
+    return nullptr;
+  }
+  rt->last_used_frame = frame_;
   if (depth) {
-    rt->view = dsv_heap_->GetCPUDescriptorHandleForHeapStart();
-    rt->view.ptr += size_t(dsv_used_++) * dsv_increment_;
+    rt->view = DsvHandle(rt->view_index);
     D3D12_DEPTH_STENCIL_VIEW_DESC dsv = {};
     dsv.Format = rt->view_format;
     dsv.ViewDimension = rt->samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS
@@ -1045,8 +1212,7 @@ Renderer::RenderTarget* Renderer::GetRenderTarget(uint32_t edram_base, uint32_t 
     list_->ClearDepthStencilView(rt->view, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                  1.0f, 0, 0, nullptr);
   } else {
-    rt->view = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-    rt->view.ptr += size_t(rtv_used_++) * rtv_increment_;
+    rt->view = RtvHandle(rt->view_index);
     device_->CreateRenderTargetView(rt->resource.Get(), nullptr, rt->view);
     const float zero[4] = {};
     list_->ClearRenderTargetView(rt->view, zero, 0, nullptr);
@@ -1358,6 +1524,7 @@ Renderer::HostTexture* Renderer::LoadGuestTexture(const uint32_t* words) {
   texture->check_size = std::max<uint32_t>(layout.base.level_data_extent_bytes, 4096);
   texture->check_hash = SampledHash(guest_memory_, texture->check_address, texture->check_size);
   texture->checked_frame = frame_;
+  texture->last_used_frame = frame_;
   HostTexture* result = texture.get();
   guest_textures_[HashBytes(words, 6 * sizeof(uint32_t))] = std::move(texture);
   return result;
@@ -1372,6 +1539,9 @@ Renderer::HostTexture* Renderer::GetTexture(const uint32_t* words, bool for_cube
   auto resolved = resolved_.find(base);
   if (resolved != resolved_.end()) {
     ++stats_.textures_from_resolves;
+    if (resolved->second) {
+      resolved->second->last_used_frame = frame_;
+    }
     return resolved->second.get();
   }
   // Cache by the fields that define the data (not the sampler fields).
@@ -1390,6 +1560,9 @@ Renderer::HostTexture* Renderer::GetTexture(const uint32_t* words, bool for_cube
   auto it = guest_textures_.find(key);
   if (it != guest_textures_.end()) {
     HostTexture* texture = it->second.get();
+    if (texture) {
+      texture->last_used_frame = frame_;
+    }
     if (!texture || !live_ || texture->checked_frame == frame_) {
       return texture;
     }
@@ -1413,8 +1586,10 @@ Renderer::HostTexture* Renderer::GetTexture(const uint32_t* words, bool for_cube
     // at once, or the planes came from different pictures for a while (the
     // video started pink, then grey).
     texture->checked_frame = frame_;
-    const uint64_t hash =
-        SampledHash(guest_memory_, texture->check_address, texture->check_size);
+    uint64_t hash = 0;
+    if (!GuardedSampledHash(guest_memory_, texture->check_address, texture->check_size, &hash)) {
+      return texture;  // memory gone: keep what was loaded
+    }
     if (hash == texture->check_hash) {
       texture->changed_hash = 0;
       texture->changes_in_a_row = 0;
@@ -1426,13 +1601,22 @@ Renderer::HostTexture* Renderer::GetTexture(const uint32_t* words, bool for_cube
     if (!dynamic && hash != texture->changed_hash) {
       texture->changed_hash = hash;
       ++stats_.textures_changes_deferred;
+      // A neighbour needs 2 changes in a row itself, and only a texture that
+      // turned dynamic on its own count opens the window: a streamed texture
+      // changing once next to a starting video kept its protection against
+      // half-written loads, and promotions no longer extend the window
+      // (2026-11-29 review).
       const bool video_starting =
           last_dynamic_frame_ != 0 && frame_ - last_dynamic_frame_ <= kDynamicNeighbourFrames;
-      if (++texture->changes_in_a_row < kDynamicAfterChanges && !video_starting) {
+      const uint32_t in_a_row = ++texture->changes_in_a_row;
+      const bool own_count = in_a_row >= kDynamicAfterChanges;
+      if (!own_count && !(video_starting && in_a_row >= 2)) {
         return texture;
       }
       dynamic_textures_.insert(key);
-      last_dynamic_frame_ = frame_;
+      if (own_count) {
+        last_dynamic_frame_ = frame_;
+      }
       ++stats_.textures_dynamic_total;
     }
     release_after_flush_.push_back(texture->resource);
@@ -2354,7 +2538,10 @@ void Renderer::Draw(const DrawCall& d) {
       Transition(colors[i]->resource.Get(), colors[i]->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
       rtvs[i] = colors[i]->view;
     } else {
-      rtvs[i] = colors[0] ? colors[0]->view : rtvs[0];
+      // A slot without a target (target 0 masked while 1 is written, or its
+      // creation failed): a null RTV. rtvs[0] was read uninitialized here when
+      // colors[0] was missing (2026-11-29 review).
+      rtvs[i] = colors[0] ? colors[0]->view : NullRtv();
     }
   }
   if (depth) {
@@ -2551,6 +2738,12 @@ void Renderer::Resolve(const ResolveCall& r) {
   auto& dest = resolved_[base];
   if (!dest || dest->width != width || dest->height != height || dest->format != format ||
       dest->array_size != array_size) {
+    // The old one may still be in use by the GPU (the other frame set, or
+    // earlier draws in this list): keep it alive until this set's fence, and
+    // give its RTVs back only then (2026-11-29 review: it was released at once).
+    if (dest) {
+      RetireHostTexture(std::move(dest));
+    }
     dest = std::make_unique<HostTexture>();
     dest->format = format;
     dest->width = width;
@@ -2578,8 +2771,14 @@ void Renderer::Resolve(const ResolveCall& r) {
       return;
     }
     for (uint32_t slice = 0; slice < array_size; ++slice) {
-      D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-      rtv.ptr += size_t(rtv_used_++) * rtv_increment_;
+      const uint32_t rtv_index = AllocateRtv();
+      if (rtv_index == UINT32_MAX) {
+        std::fprintf(stderr, "no RTV descriptor left for a resolve destination\n");
+        RetireHostTexture(std::move(dest));
+        return;
+      }
+      dest->rtv_indices.push_back(rtv_index);
+      const D3D12_CPU_DESCRIPTOR_HANDLE rtv = RtvHandle(rtv_index);
       D3D12_RENDER_TARGET_VIEW_DESC rtv_desc = {};
       rtv_desc.Format = format;
       rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
@@ -2593,6 +2792,7 @@ void Renderer::Resolve(const ResolveCall& r) {
   }
   std::memcpy(dest->guest_fetch, r.dest_fetch, sizeof(dest->guest_fetch));
   dest->resolved_frame = frame_;
+  dest->last_used_frame = frame_;
   dest->scaled = scale_ > 1;
   if (std::find(resolve_order_.begin(), resolve_order_.end(), base) == resolve_order_.end()) {
     resolve_order_.push_back(base);
@@ -3010,7 +3210,10 @@ void Renderer::SyncDrawData(const DrawCall& d, const DxbcShader& vertex_shader) 
   }
 }
 
-void Renderer::BeginFrame() { ++frame_; }
+void Renderer::BeginFrame() {
+  ++frame_;
+  EvictUnused();
+}
 
 bool Renderer::CreatePresentPipeline() {
   static const char kPresentShaders[] = R"(
@@ -3091,8 +3294,7 @@ bool Renderer::CreateWindowOutput(HWND window) {
   }
   for (uint32_t i = 0; i < 2; ++i) {
     swap_chain_->GetBuffer(i, IID_PPV_ARGS(&back_buffers_[i]));
-    back_buffer_rtvs_[i] = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-    back_buffer_rtvs_[i].ptr += size_t(rtv_used_++) * rtv_increment_;
+    back_buffer_rtvs_[i] = RtvHandle(AllocateRtv());
     device_->CreateRenderTargetView(back_buffers_[i].Get(), nullptr, back_buffer_rtvs_[i]);
   }
   return CreatePresentPipeline();
@@ -3152,7 +3354,11 @@ bool Renderer::CreateSharedOutput(uint32_t width, uint32_t height) {
   }
   if (FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&shared_fence_))) ||
       FAILED(device_->CreateSharedHandle(shared_fence_.Get(), nullptr, GENERIC_ALL, nullptr,
-                                         &shared_fence_handle_))) {
+                                         &shared_fence_handle_)) ||
+      FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_SHARED,
+                                  IID_PPV_ARGS(&shared_done_fence_))) ||
+      FAILED(device_->CreateSharedHandle(shared_done_fence_.Get(), nullptr, GENERIC_ALL, nullptr,
+                                         &shared_done_fence_handle_))) {
     return false;
   }
   D3D12_RESOURCE_DESC desc = {};
@@ -3176,8 +3382,7 @@ bool Renderer::CreateSharedOutput(uint32_t width, uint32_t height) {
                                            &output.handle))) {
       return false;
     }
-    output.rtv = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-    output.rtv.ptr += size_t(rtv_used_++) * rtv_increment_;
+    output.rtv = RtvHandle(AllocateRtv());
     device_->CreateRenderTargetView(output.texture.Get(), nullptr, output.rtv);
   }
   shared_width_ = width;
@@ -3195,6 +3400,17 @@ bool Renderer::PresentToShared(uint32_t front_buffer_base) {
   const uint32_t index = shared_next_;
   shared_next_ = (shared_next_ + 1) % kSharedOutputs;
   SharedOutput& output = shared_outputs_[index];
+  // The reader (the emulator's swap, another queue) may not have read this
+  // texture yet when the renderer is 3 frames ahead: wait on the GPU until it
+  // signalled that it did (2026-11-29 review: the texture could be overwritten
+  // while being read).
+  {
+    std::lock_guard<std::mutex> lock(shared_mutex_);
+    if (output.handed_value) {
+      queue_->Wait(shared_done_fence_.Get(), output.handed_value);
+      output.handed_value = 0;
+    }
+  }
   Transition(texture.resource.Get(), texture.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
   D3D12_RESOURCE_BARRIER barrier = {};
   barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -3248,7 +3464,7 @@ bool Renderer::PresentToShared(uint32_t front_buffer_base) {
   return true;
 }
 
-bool Renderer::GetSharedFrame(SharedFrame& frame) {
+bool Renderer::GetSharedFrame(SharedFrame& frame, bool reader_signals) {
   std::lock_guard<std::mutex> lock(shared_mutex_);
   if (!shared_latest_value_) {
     return false;
@@ -3256,6 +3472,12 @@ bool Renderer::GetSharedFrame(SharedFrame& frame) {
   frame.texture = shared_outputs_[shared_latest_].handle;
   frame.fence = shared_fence_handle_;
   frame.fence_value = shared_latest_value_;
+  frame.done_fence = shared_done_fence_handle_;
+  frame.done_value = shared_latest_value_;
+  if (reader_signals) {
+    uint64_t& handed = shared_outputs_[shared_latest_].handed_value;
+    handed = std::max(handed, shared_latest_value_);
+  }
   frame.width = shared_width_;
   frame.height = shared_height_;
   return true;
@@ -3283,10 +3505,13 @@ uint32_t Renderer::WriteBackSmallResolves(uint8_t* guest_memory, uint32_t max_by
     UINT rows;
     UINT64 row_size, total;
     device_->GetCopyableFootprints(&desc, 0, 1, 0, &p.footprint, &rows, &row_size, &total);
-    // One readback buffer per destination, kept (creating them every frame
-    // cost more than the rest of the frame).
-    if (texture->readback) {
-      p.readback = texture->readback;
+    // One readback buffer per destination and frame set, kept (creating them
+    // every frame cost more than the rest of the frame). Per set: this
+    // callback reads it once this set's fence is done, while the other set's
+    // list may already be copying the next frame into its own buffer.
+    ComPtr<ID3D12Resource>& kept = texture->readback[set_];
+    if (kept) {
+      p.readback = kept;
     }
     D3D12_HEAP_PROPERTIES readback_heap = {D3D12_HEAP_TYPE_READBACK};
     D3D12_RESOURCE_DESC buffer_desc = {};
@@ -3303,7 +3528,7 @@ uint32_t Renderer::WriteBackSmallResolves(uint8_t* guest_memory, uint32_t max_by
                                                 IID_PPV_ARGS(&p.readback)))) {
       continue;
     }
-    texture->readback = p.readback;
+    kept = p.readback;
     Transition(texture->resource.Get(), texture->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     D3D12_TEXTURE_COPY_LOCATION src = {};
     src.pResource = texture->resource.Get();

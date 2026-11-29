@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QProcessEnvironment>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
@@ -30,6 +31,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QTextStream>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -1128,6 +1130,15 @@ void LauncherWindow::play() {
   process_ = new QProcess(this);
   process_->setProgram(gameExe_);
   process_->setArguments(buildArguments(gameDir));
+  // Settings changed in the game's Esc menu come back through this file
+  // (nfsmw_app.h, DevolverAlLanzador), together with a restart request from
+  // its APPLY AND RESTART: without it the arguments below undid those changes
+  // on the next start, and a restart started the game without arguments.
+  handbackFile_ = QDir(logDir_).filePath(QStringLiteral("menu_changes.ini"));
+  QFile::remove(handbackFile_);
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  env.insert(QStringLiteral("NFSMW_LAUNCHER_HANDBACK"), QDir::toNativeSeparators(handbackFile_));
+  process_->setProcessEnvironment(env);
   process_->setWorkingDirectory(QFileInfo(gameExe_).absolutePath());
   // Above-normal scheduling helps the audio and GPU threads when the CPU is
   // busy. High, never RealTime.
@@ -1160,6 +1171,13 @@ void LauncherWindow::onGameFinished(int exitCode, QProcess::ExitStatus status) {
     process_->deleteLater();
     process_ = nullptr;
   }
+  if (importMenuChanges() && status == QProcess::NormalExit) {
+    // APPLY AND RESTART in the game: start it again, with the arguments
+    // updated from its menu.
+    status_->setText(QStringLiteral("Restarting the game..."));
+    QTimer::singleShot(0, this, &LauncherWindow::play);
+    return;
+  }
   play_->setText(QStringLiteral("PLAY"));
   status_->clear();
   showNormal();
@@ -1186,6 +1204,98 @@ void LauncherWindow::onGameFinished(int exitCode, QProcess::ExitStatus status) {
             .arg(hints.isEmpty() ? QString() : QStringLiteral("\n\n") + hints)
             .arg(QDir::toNativeSeparators(runLog_)));
   }
+}
+
+bool LauncherWindow::importMenuChanges() {
+  if (handbackFile_.isEmpty()) {
+    return false;
+  }
+  QFile f(handbackFile_);
+  if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    return false;
+  }
+  bool restart = false, changed = false;
+  QTextStream in(&f);
+  while (!in.atEnd()) {
+    const QString line = in.readLine().trimmed();
+    const qsizetype eq = line.indexOf(QLatin1Char('='));
+    if (eq <= 0) {
+      continue;
+    }
+    const QString name = line.left(eq).trimmed();
+    const QString value = line.mid(eq + 1).trimmed();
+    const bool on = value == QLatin1String("true");
+    const int number = value.toInt();
+    bool known = true;
+    if (name == QLatin1String("restart")) {
+      restart = on;
+      continue;
+    } else if (name == QLatin1String("vsync")) {
+      vsync_->setChecked(on);
+    } else if (name == QLatin1String("frame_pacing_vrr")) {
+      vrr_->setChecked(on);
+    } else if (name == QLatin1String("post_processing")) {
+      postProcessing_->setChecked(on);
+    } else if (name == QLatin1String("car_lod_highest")) {
+      carLod_->setChecked(on);
+    } else if (name == QLatin1String("black_edition")) {
+      blackEdition_->setChecked(on);
+    } else if (name == QLatin1String("unlock_all")) {
+      unlockAll_->setChecked(on);
+    } else if (name == QLatin1String("fullscreen")) {
+      mode_->setCurrentIndex(on ? 0 : 1);
+    } else if (name == QLatin1String("native_renderer_scale")) {
+      scale_->setCurrentIndex(std::clamp(number, 1, 4) - 1);
+    } else if (name == QLatin1String("native_renderer_msaa")) {
+      const qsizetype i = kMsaaValues.indexOf(number);
+      known = i >= 0;
+      if (known) msaa_->setCurrentIndex(int(i));
+    } else if (name == QLatin1String("native_renderer_anisotropic")) {
+      const qsizetype i = kAnisoValues.indexOf(number);
+      known = i >= 0;
+      if (known) aniso_->setCurrentIndex(int(i));
+    } else if (name == QLatin1String("native_renderer_mipmaps")) {
+      mipmaps_->setCurrentIndex(std::clamp(number, 0, 2));
+    } else if (name == QLatin1String("fov_scale")) {
+      fov_->setValue(int(std::lround(value.toDouble() * 100.0)));
+    } else if (name == QLatin1String("frame_pacing_fps")) {
+      if (number == 30) {
+        fps_->setCurrentIndex(0);
+      } else if (number == 60) {
+        fps_->setCurrentIndex(1);
+      } else if (number <= 0) {
+        fps_->setCurrentIndex(2);
+      } else {
+        fps_->setCurrentIndex(3);
+        customFps_->setValue(number);
+      }
+    } else if (name == QLatin1String("resolution")) {
+      known = false;
+      for (int i = 0; i < int(std::size(kResolutions)); ++i) {
+        if (value == QLatin1String(kResolutions[i].value)) {
+          resolution_->setCurrentIndex(i);
+          known = true;
+        }
+      }
+      const QStringList wh = value.split(QLatin1Char('x'));
+      if (!known && wh.size() == 2 && wh[0].toInt() > 0 && wh[1].toInt() > 0) {
+        resolution_->setCurrentIndex(int(std::size(kResolutions)) - 1);  // Custom
+        width_->setValue(wh[0].toInt());
+        height_->setValue(wh[1].toInt());
+        known = true;
+      }
+    } else {
+      known = false;
+    }
+    changed = changed || known;
+  }
+  f.close();
+  QFile::remove(handbackFile_);
+  if (changed) {
+    saveSettings();
+    refresh();
+  }
+  return restart;
 }
 
 // First matching line, or the last eight matches when firstOnly is false.
