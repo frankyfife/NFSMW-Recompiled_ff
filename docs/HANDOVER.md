@@ -52,6 +52,20 @@ later.
 - **Settings:** set at the user's request in the evening: G-Sync mode, low-latency
   and adaptive pacing on, about 8 ms from frame start to screen (section D). That also
   turned up an adaptive pacing bug of the new pacing (20 fps), now fixed.
+- **Camera jerks in races (user report):** with G-Sync the 95th-percentile smoothing
+  let the slowest 5 % of frames out late, and the TV showed each one at once. Fixed:
+  with VRR the smoothing covers every frame up to the median plus the smoothing limit.
+  The `[latency]` line counts late frames. Two real game hitches (31 and 40 ms, "no game
+  commands", probably streaming at speed) remain.
+- **HDR output (new):** `hdr_output`, `hdr_paper_white_nits`, `hdr_peak_nits`; launcher
+  Display card and Esc menu VIDEO tab.
+  - The SDR picture becomes scRGB: highlights stretched up to the peak, UI at the paper
+    white.
+  - Measured from the HDR desktop with `ffmpeg ddagrab output_fmt=rgbaf16`: highlights at
+    1000 nits, HUD and menu at the paper white, the same latency as SDR.
+  - On for the player: paper white 200, peak = the display's own (1000).
+  - Possible next step: the native renderer could stretch only the 3D scene, before the
+    HUD is drawn. It would need to know where the game's visual treatment pass ends.
 - **Still open:**
   - `[watchdog] 5 s without a single register changing in any of the 17 game
     threads`. It appears during the race load in about a third of the test runs, and

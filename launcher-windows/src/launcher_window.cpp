@@ -375,6 +375,22 @@ QWidget* LauncherWindow::buildContent() {
                                    : QString()));
   }
   display->addRow(QStringLiteral("Monitor"), monitor_);
+  // HDR output: the SDR picture to the display's HDR, paper white and peak in
+  // nits (also live in the game's Esc menu).
+  hdr_ = new ToggleSwitch(QStringLiteral("HDR (Windows HDR must be on)"));
+  display->addWide(hdr_);
+  paperWhite_ = spin(80, 1000);
+  paperWhite_->setSuffix(QStringLiteral(" nits"));
+  display->addRow(QStringLiteral("Paper white"), paperWhite_);
+  peakNits_ = spin(0, 10000);
+  peakNits_->setSuffix(QStringLiteral(" nits"));
+  peakNits_->setSpecialValueText(QStringLiteral("Display's own (max. 1000)"));
+  display->addRow(QStringLiteral("Peak brightness"), peakNits_);
+  hdrNote_ = note();
+  display->grid()->addWidget(hdrNote_, display->grid()->rowCount(), 0, 1, 2);
+  connect(hdr_, &ToggleSwitch::toggled, this, onChange);
+  connect(paperWhite_, &QSpinBox::valueChanged, this, onChange);
+  connect(peakNits_, &QSpinBox::valueChanged, this, onChange);
   connect(resolution_, &QComboBox::currentIndexChanged, this, onChange);
   connect(width_, &QSpinBox::valueChanged, this, onChange);
   connect(height_, &QSpinBox::valueChanged, this, onChange);
@@ -666,6 +682,9 @@ void LauncherWindow::loadSettings() {
   height_->setValue(s.value("display/height", 1080).toInt());
   scale_->setCurrentIndex(s.value("display/scale", 2).toInt() - 1);
   mode_->setCurrentIndex(s.value("display/fullscreen", true).toBool() ? 0 : 1);
+  hdr_->setChecked(s.value("display/hdr", false).toBool());
+  paperWhite_->setValue(s.value("display/hdr_paper_white", 200).toInt());
+  peakNits_->setValue(s.value("display/hdr_peak", 0).toInt());
   const int mon = s.value("display/monitor", 0).toInt();
   monitor_->setCurrentIndex(mon >= 0 && mon < monitor_->count() ? mon : 0);
 
@@ -720,6 +739,9 @@ void LauncherWindow::saveSettings() const {
   s.setValue("display/height", height_->value());
   s.setValue("display/scale", scale_->currentIndex() + 1);
   s.setValue("display/fullscreen", mode_->currentIndex() == 0);
+  s.setValue("display/hdr", hdr_->isChecked());
+  s.setValue("display/hdr_paper_white", paperWhite_->value());
+  s.setValue("display/hdr_peak", peakNits_->value());
   s.setValue("display/monitor", monitor_->currentIndex());
   s.setValue("game/language", QString::fromLatin1(kLanguages[language_->currentIndex()].value));
   s.setValue("game/black_edition", blackEdition_->isChecked());
@@ -822,6 +844,10 @@ QStringList LauncherWindow::buildArguments(const QString& gameDir) const {
   a << opt("native_renderer_scale", QString::number(scale_->currentIndex() + 1));
   a << flag("fullscreen", mode_->currentIndex() == 0);
   a << opt("monitor", QString::number(std::max(0, monitor_->currentIndex())));
+  // HDR output (SDK d3d12_presenter.cpp): only on a display in HDR mode.
+  a << flag("hdr_output", hdr_->isChecked());
+  a << opt("hdr_paper_white_nits", QString::number(paperWhite_->value()));
+  a << opt("hdr_peak_nits", QString::number(peakNits_->value()));
 
   // Frame pacing. At the console's 60 Hz vblank the game schedules each flip
   // into a vblank slot and a frame that is a hair late loses the whole slot
@@ -982,6 +1008,21 @@ void LauncherWindow::refresh() {
     setNote(vrrNote_, QStringLiteral("For displays with variable refresh: keeps the frame rate "
                                      "inside the range G-Sync / FreeSync can follow (116 fps at "
                                      "120 Hz), so Unlimited or a high target does not tear."));
+  }
+
+  // HDR output: brightness in nits, only with HDR on.
+  paperWhite_->setEnabled(hdr_->isChecked());
+  peakNits_->setEnabled(hdr_->isChecked());
+  if (hdr_->isChecked()) {
+    setNote(hdrNote_,
+            QStringLiteral("Paper white: how bright white is (the picture's white, menus, HUD); "
+                           "about 200 nits in a dim room. Peak: the brightest highlights (sun, "
+                           "lights, reflections) are stretched up to it. Both can be set live in "
+                           "the game's Esc menu. Needs Windows HDR on, otherwise SDR."),
+            "hot");
+  } else {
+    setNote(hdrNote_, QStringLiteral("HDR output for HDR displays: the picture's highlights get "
+                                     "the display's extra brightness."));
   }
 
   // Advanced options that do nothing in this combination (see buildAdvanced).
@@ -1239,6 +1280,12 @@ bool LauncherWindow::importMenuChanges() {
       vsync_->setChecked(on);
     } else if (name == QLatin1String("frame_pacing_vrr")) {
       vrr_->setChecked(on);
+    } else if (name == QLatin1String("hdr_output")) {
+      hdr_->setChecked(on);
+    } else if (name == QLatin1String("hdr_paper_white_nits")) {
+      paperWhite_->setValue(number);
+    } else if (name == QLatin1String("hdr_peak_nits")) {
+      peakNits_->setValue(number);
     } else if (name == QLatin1String("post_processing")) {
       postProcessing_->setChecked(on);
     } else if (name == QLatin1String("car_lod_highest")) {

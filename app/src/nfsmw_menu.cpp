@@ -519,6 +519,41 @@ void NfsmwMenuDialog::OnDraw(ImGuiIO& io) {
       MarcaVivo("applies instantly");
     }
 
+    // HDR output (SDK d3d12_presenter.cpp): on or off with a restart (the swap
+    // chain's format), the brightness live, to set it while looking at the
+    // display.
+    if (ExisteCvar("hdr_output")) {
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+      ImGui::TextUnformatted("HDR");
+      ImGui::Spacing();
+      bool hdr = CvarB("hdr_output");
+      if (ImGui::Checkbox("HDR output", &hdr)) {
+        SetCvarB("hdr_output", hdr);
+        Persistir();
+      }
+      MarcaReinicio();
+      float papel = CvarF("hdr_paper_white_nits");
+      if (ImGui::SliderFloat("Paper white", &papel, 80.0f, 500.0f, "%.0f nits")) {
+        SetCvarS("hdr_paper_white_nits", std::to_string(int(papel + 0.5f)));
+        Persistir();
+      }
+      MarcaVivo("applies instantly");
+      float pico = CvarF("hdr_peak_nits");
+      if (ImGui::SliderFloat("Peak brightness", &pico, 0.0f, 2000.0f,
+                             pico < 0.5f ? "display's own (max. 1000)" : "%.0f nits")) {
+        SetCvarS("hdr_peak_nits", std::to_string(int(pico + 0.5f)));
+        Persistir();
+      }
+      MarcaVivo("applies instantly");
+      ImGui::TextColored(ImColor(kTextoAtenuado),
+                         "Needs Windows HDR on (otherwise the picture stays SDR). Paper white "
+                         "is how bright white is, menus and HUD included: about 200 nits in a "
+                         "dim room, more in daylight. The brightest highlights (sun, lights, "
+                         "reflections) are stretched up to the peak.");
+    }
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();

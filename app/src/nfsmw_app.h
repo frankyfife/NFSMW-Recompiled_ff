@@ -683,7 +683,8 @@ class NfsmwApp : public rex::ReXApp {
       "native_renderer_anisotropic", "native_renderer_mipmaps", "vsync",
       "frame_pacing_vrr", "frame_pacing_fps",    "fullscreen",
       "post_processing", "car_lod_highest",      "fov_scale",
-      "black_edition",  "unlock_all"};
+      "black_edition",  "unlock_all",           "hdr_output",
+      "hdr_paper_white_nits", "hdr_peak_nits"};
 
   void GuardarConfigDetras() {
     config_sucia_ = false;

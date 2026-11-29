@@ -97,7 +97,22 @@ The note under the field says what was found:
 | Render scale (AA) | 1×, 2×, 3×, 4× | 2× | `--native_renderer_scale=1..4` |
 | Mode | Fullscreen, Windowed | Fullscreen | `--fullscreen=true/false` |
 | Monitor | Automatic, then `Monitor N · W × H` for each screen (`(primary)` on the primary one) | Automatic | `--monitor=<index>` (0 = Automatic) |
+| HDR (Windows HDR must be on) | on / off | off | `--hdr_output=true/false` |
+| Paper white | 80-1000 nits, enabled only with HDR | 200 | `--hdr_paper_white_nits=<n>` |
+| Peak brightness | 0 (`Display's own (max. 1000)`) or up to 10000 nits, enabled only with HDR | 0 | `--hdr_peak_nits=<n>` |
 
+- **HDR** (since 2026-11-29) sends the game's SDR picture to an HDR display as scRGB.
+  - **Paper white** is how bright white is: the picture's white, the HUD and the Esc
+    menu. About 200 nits suits a dim room; use more in daylight.
+  - **Peak brightness** is how far the brightest highlights (sun, lights, reflections)
+    are stretched. 0 takes the display's own peak as Windows reports it, at most 1000
+    nits.
+  - Both values can also be set live in the Esc menu (VIDEO, HDR), while looking at the
+    display.
+  - Without Windows HDR the game stays SDR; the log says `[hdr] hdr_output is on, but the
+    display is not in HDR mode`.
+  - Measured on a 1499-nit TV (paper white 200, peak 1000): highlights up to 1000 nits,
+    the HUD and menus at the paper white, and the same latency as SDR.
 - **Resolution** is the window resolution and video mode.
 - **Render scale (AA)** is the native renderer's: it draws the game at that multiple of
   the Xbox 360's 1280 × 720 (supersampling). The note shows the result: at 1×
@@ -354,6 +369,9 @@ any `*.iso`, and deletes the rest before copying the new build.
 | `display/scale` | `2` | Render scale (1-4) |
 | `display/fullscreen` | `true` | Mode |
 | `display/monitor` | `0` | Monitor (0 = Automatic) |
+| `display/hdr` | `false` | HDR |
+| `display/hdr_paper_white` | `200` | Paper white (nits) |
+| `display/hdr_peak` | `0` | Peak brightness (nits, 0 = the display's own, max. 1000) |
 | `frame/mode` | `60` | Target (`30`, `60`, `unlimited`, `custom`) |
 | `frame/fps` | `60` | Custom fps |
 | `frame/vsync3` | `true` | V-Sync |

@@ -91,6 +91,11 @@ class LauncherWindow final : public QMainWindow {
   QLabel* vsyncNote_ = nullptr;
   ToggleSwitch* vrr_ = nullptr;
   QLabel* vrrNote_ = nullptr;
+  // HDR output (SDK hdr_output, hdr_paper_white_nits, hdr_peak_nits).
+  ToggleSwitch* hdr_ = nullptr;
+  QSpinBox* paperWhite_ = nullptr;
+  QSpinBox* peakNits_ = nullptr;
+  QLabel* hdrNote_ = nullptr;
 
   Segmented* aniso_ = nullptr;
   Segmented* filter_ = nullptr;

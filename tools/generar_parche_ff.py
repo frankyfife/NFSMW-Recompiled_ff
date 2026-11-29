@@ -40,6 +40,8 @@ FICHEROS = [
     "include/rex/ui/presenter.h",
     "src/ui/presenter.cpp",
     "src/ui/d3d12/d3d12_presenter.cpp",
+    "include/rex/ui/d3d12/d3d12_presenter.h",
+    "src/ui/d3d12/d3d12_immediate_drawer.cpp",
     "src/graphics/pipeline/texture/cache.cpp",
     "include/rex/graphics/d3d12/texture_cache.h",
     "src/graphics/d3d12/texture_cache.cpp",
@@ -60,7 +62,11 @@ FICHEROS = [
     "src/system/mmio_handler.cpp",
     "CMakeLists.txt",
 ]
-NUEVOS = ["include/rex/graphics/frame_pacer.h"]
+NUEVOS = ["include/rex/graphics/frame_pacer.h",
+          # HDR output (2026-11-29): the shader and its fxc bytecode.
+          "src/ui/shaders/hdr_output.hlsl",
+          "src/ui/shaders/bytecode/d3d12_5_1/hdr_output_vs.h",
+          "src/ui/shaders/bytecode/d3d12_5_1/hdr_output_ps.h"]
 
 
 def lf(s):

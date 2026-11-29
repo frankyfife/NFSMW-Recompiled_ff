@@ -6,6 +6,23 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
 
+### Added
+
+- **HDR output** (`hdr_output`, `hdr_paper_white_nits`, `hdr_peak_nits`).
+  - On a display in HDR mode (Windows HDR on), the SDR picture goes out as scRGB.
+  - White sits at the **paper white** (default 200 nits). The brightest highlights (sun,
+    lights, reflections) are stretched smoothly up to the **peak brightness**; the
+    default is the display's own peak, at most 1000 nits.
+  - Menus and overlays stay at the paper white.
+  - The launcher's Display card has a switch and both values. The Esc menu's VIDEO tab
+    has them too: the switch takes effect after a restart, both brightness values apply
+    at once, so they can be set while looking at the display.
+  - Measured on the player's TV (paper white 200, peak 1000): the brightest pixel 1000
+    nits and 1 % of the picture over 600 nits, all highlights. The HUD and the menu
+    stayed at the paper white. Before, the maximum was 240 nits.
+  - Alternating runs showed the same latency and frame pacing as SDR.
+  - On a display not in HDR mode the output stays SDR, and the log says so.
+
 ### Fixed
 
 - **A frame stuck in the swap chain queue.** With V-Sync and the game paced at the
