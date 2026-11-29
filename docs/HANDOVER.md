@@ -20,17 +20,48 @@ later.
   measurements in `CHANGELOG.md` 2026-11-29): all of A below, including the smaller
   ones. Exception: the 32-bit index finding was not changed, because no evidence was
   found that NFSMW draws with 32-bit indices.
-- **Done from B:** a latency defect found while measuring, a frame stuck in the swap
-  chain queue (about 8 ms in one start of two). Also the native frame done fence and
-  no EcoQoS.
-- **Still open from B:** points 1-10 below. Measure before and after each, as in
-  `CHANGELOG.md`.
+- **Done from B** (measured; details in `CHANGELOG.md` 2026-11-29 and the
+  `parche_ff.py` header):
+  - A latency defect found while measuring: a frame stuck in the swap chain queue
+    (about 8 ms in one start of two). The drain threshold is 30 %.
+  - B1, pace after the hand-off: the game waits for its turn after the Swap
+    (`rex_pace_after_swap`). With V-Sync each frame is started so that it is ready
+    mid-refresh, anchored on the scanout vblank. Frame start to scanout went from
+    22.3 to 18.5-18.9 ms in 8 of 8 starts. The low-latency wait moved there too, and
+    measured the same.
+  - B2, smoothing: it targets the p95, pads after the native wait, and caps the wait.
+    With G-Sync the present interval sd went from 0.71 to 0.14 ms; the old pacing
+    had 0.19.
+  - B4, the pacer: the refresh count rounds up, the clock re-anchors without the
+    lock, and the spin no longer yields with SwitchToThread.
+  - B7, partly: the patched vertex shader is hashed only when it changed.
+  - Also the native frame done fence and no EcoQoS.
+- **Measured and left out** (uncapped driving, `tools\cpuprof` sampler):
+  - B3: the native renderer's "GPU wait" is 0.0 ms in every driving window, so there
+    is nothing to publish earlier.
+  - B5: image to Present is 0.27 ms in total.
+  - B6: the drain covers the queued frame; 0 repeated refreshes in 3000.
+  - B7, Record: 16 % of the game thread uncapped. That is about 90 ns per draw,
+    already with SSE2 and dirty masks. More would need the fetch constants' dirty
+    masks in the D3D device, which have not been located.
+  - B8: the renderer thread takes 2.1 ms per frame (25 % at 120 fps), and the frame
+    statistics show no hitch (present p99 8.61 ms).
+  - B9: the GPU command thread waits 82 % of the time, and the native skip check is
+    0.13 %.
+  - B10: input does not show in the game thread profile.
+- **Still open:**
+  - `[watchdog] 5 s without a single register changing in any of the 17 game
+    threads`. It appears during the race load in about a third of the test runs, and
+    already did before 2026-11-29. Is it a real 5 s stall of the load?
 - **Baseline at the player's settings** (120 fps, V-Sync, display lock 1, smoothing 6;
   `--frame_pacing_*` flags as in `launcher.ini`, `autonav.ps1 -Fps 120 -GameRoot
-  D:\NFSMW\_test\game_root_nomovies`):
-  - frame start to output 10.7 ms;
-  - image to Present 0.25 ms;
-  - release to output 2.4 ms.
+  D:\NFSMW\_test\game_root_nomovies`; how to measure: `tools/audiodiag/README.txt`,
+  "Frame pacing measurements"):
+  - frame start to output 6.1 ms (was 10.7);
+  - image to Present 0.27 ms;
+  - Present to scanout 12.2 ms;
+  - frame start to scanout 18.5 ms (was 22.3);
+  - Present at 54 % of the refresh.
 - **Test folders:** `D:\NFSMW\_test\game_root_nomovies` and `game_root_movies` hold
   junctions to `build\game_root`. With them, the old key scripts start without the
   intro, or with it.

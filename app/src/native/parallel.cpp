@@ -722,9 +722,16 @@ void Parallel::Record(int entry, const uint32_t* args, uint32_t result, uint8_t*
       if (!dwords) {
         dwords = MicrocodeLength(physical, scanned_vs_);
       }
-      scanned_vs_code_.assign(physical + scanned_vs_,
-                              physical + scanned_vs_ + size_t(dwords) * 4);
-      scanned_vs_hash_ = Hash(scanned_vs_code_.data(), scanned_vs_code_.size());
+      // Mostly the same patched shader as the last copy: compared first, the
+      // copy and its hash are only made again when it differs (the hash was
+      // 1.2 % of the game thread uncapped, 2026-11-29).
+      const uint8_t* source = physical + scanned_vs_;
+      const size_t bytes = size_t(dwords) * 4;
+      if (scanned_vs_code_.size() != bytes ||
+          std::memcmp(scanned_vs_code_.data(), source, bytes) != 0) {
+        scanned_vs_code_.assign(source, source + bytes);
+        scanned_vs_hash_ = Hash(scanned_vs_code_.data(), scanned_vs_code_.size());
+      }
       scanned_vs_copied_ = true;
     }
     if (scanned_vs_ && scanned_vs_object_ == vs_object && !scanned_vs_code_.empty()) {

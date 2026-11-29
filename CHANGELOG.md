@@ -126,6 +126,19 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
   - Without V-Sync lock, a late frame restarts the clock instead of shortening the next
     interval.
   - The final wait spins without giving the core away.
+- **Native renderer recording.** The patched vertex shader is hashed again only when it
+  changed. Measured uncapped: the hash went from 1.16 % to 0.52 % of the game thread.
+- **Measured and left as they are** (thread profiles while driving uncapped):
+  - The native frame is not published before the renderer's GPU wait: that wait is
+    0.0 ms.
+  - The GPU command thread waits 82 % of the time.
+  - Recording the D3D calls takes 16 % of the game thread, about 90 ns per draw.
+  - Input does not show up in the profile.
+  - Details are in `docs/HANDOVER.md`.
+- **Tools.** `tools/audiodiag/frametimes_*.py` read the swap chain's frame statistics
+  from the F10 CSV: repeated refreshes, Present to scanout, where in the refresh Present
+  returns, and the present interval spread with G-Sync. How to measure:
+  `tools/audiodiag/README.txt`.
 
 ## [ff fork] - 2026-11-10
 

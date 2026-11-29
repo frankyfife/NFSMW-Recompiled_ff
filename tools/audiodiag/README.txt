@@ -52,3 +52,25 @@ Cause and fix (2026-10-01)
   Measured: all 20 clicks 45 ms and clean in two runs with the pool wrapped.
 - autonav.ps1 in the repo had lost the G (gas) command: the car never moved
   and the pool never wrapped, so the bug did not show.
+
+Frame pacing measurements (2026-11-29)
+- Record: autonav.ps1 -Fps 120 -GameRoot D:\NFSMW\_test\game_root_nomovies
+  -Keys 'E*10,S@3000,W*8,S*2@2500,W*4,S@2500,H@1000,S@3000,W*6,G+a*30'
+  -Extra (<the player's --frame_pacing_* flags> + '--frame_times_recording=true',
+  '--frame_times_dir=<dir>'). The last 30 s are a drive in circles.
+- frametimes_repeats.py <csv> 25: refreshes that repeated a frame and
+  Present -> scanout (swap chain frame statistics). frametimes_phase.py <csv>
+  25: where in the refresh Present returns (about 95 % = a frame stuck in the
+  queue). frametimes_vrr.py <csv> 25: present interval spread with G-Sync.
+- Frame start -> scanout = [latency] "frame start -> output" + [present]
+  "image -> Present" + Present -> scanout.
+- Compare only the same scene: check the draw count in the "[native
+  renderer] 10 s" lines (over 1000 = driving). One run of 652 fps "uncapped"
+  was the menu, because another program's error dialog had taken the focus and
+  the keys went there.
+- Screen recordings (-Record, ddagrab) keep only about 48 distinct frames per
+  second at 120 Hz: no use for 120 Hz pacing, fine for videos at 60.
+- sampler.exe nfsmw.exe "Main XThread" 15 <out.txt> (built from
+  tools\cpuprof\sampler.cpp; a build from 2026-10-01 is in %TEMP%\claude)
+  profiles one thread: the game thread is "Main XThread", the GPU thread "GPU
+  Commands". sampler.exe nfsmw.exe ? 0 lists the thread names.
