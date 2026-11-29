@@ -111,6 +111,18 @@ inline double PacingFps(int32_t target_fps, bool vrr) {
     if (cap > 0.0 && (fps <= 0.0 || fps > cap)) {
       fps = cap;
     }
+    // frame_pacing_vrr_multiple (the game's own simulation rate): a multiple
+    // of it, so every simulation step stays on screen equally long. A game
+    // stepping every 1/60 s at 116 fps showed 4 steps a second for one frame
+    // and the rest for two: a jerk in the motion (MEASURED 2026-11-29, NFSMW).
+    // With variable refresh any rate shows evenly; at 120 Hz that is 60.
+    static const bool multiple_cvar =
+        rex::cvar::GetFlagInfo("frame_pacing_vrr_multiple") != nullptr;
+    const int32_t multiple =
+        multiple_cvar ? rex::cvar::Query<int32_t>("frame_pacing_vrr_multiple") : 0;
+    if (multiple > 0 && fps >= double(multiple)) {
+      fps = std::floor(fps / double(multiple) + 1e-6) * double(multiple);
+    }
   }
   return fps;
 }

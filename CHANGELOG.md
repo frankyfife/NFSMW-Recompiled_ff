@@ -139,14 +139,32 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
   - **G-Sync / FreeSync mode measured on a 120 Hz TV** (2160p, render scale 2): about
     8 ms from frame start to screen (6.4 ms to the output, 1.6 ms Present to scanout).
     With V-Sync alone it is 18.5 ms. Presents come 8.35-8.90 ms apart.
-  - **The camera no longer jerks briefly in races with G-Sync / FreeSync.**
-    - With variable refresh the smoothing targets every frame it can still even out:
-      the slowest one up to the median plus `frame_pacing_smooth_max_ms`. Before, it
-      used the 95th percentile.
-    - In races the frames took 6.7-11 ms. The slowest 5 % went out late and the next
-      ones early, and the TV showed both at once: presents 4-14 ms apart.
-    - The `[latency]` line now counts the frames later than the schedule.
-    - In circles: 5-7 per 10 s, by 1.3 ms at most, for 0.2-0.5 ms more latency.
+  - **Smoother presents with G-Sync / FreeSync.**
+    - With variable refresh the smoothing targets every frame it can still even out: the
+      slowest one up to the median plus `frame_pacing_smooth_max_ms`. Before, it used
+      the 95th percentile.
+    - In races the frames took 6.7-11 ms. The slowest 5 % went out late and the next ones
+      early, and the TV showed both at once: presents 4-14 ms apart.
+    - The `[latency]` line now counts the frames later than the schedule. In circles: 5-7
+      per 10 s, by 1.3 ms at most, for 0.2-0.5 ms more latency.
+    - This was not the cause of the camera jerks; see the next item.
+  - **The camera no longer jerks briefly with G-Sync / FreeSync, nor now and then with
+    V-Sync.**
+    - The game simulates in fixed steps of 1/60 s, and a frame without a step shows the
+      previous pose again. The new `[sim]` log line shows how the steps fall on the
+      frames.
+    - At 116 fps (G-Sync) 40 of 600 steps per 10 s stayed one frame and the rest two:
+      the camera jerked briefly 4 times a second, which shows at speed.
+    - With G-Sync / FreeSync the game now runs at a multiple of 60 under the refresh rate
+      (`frame_pacing_vrr_multiple`): 60 fps at 120 Hz.
+    - At an exact multiple the clock's jitter moved steps between frames whenever a frame
+      started on a step boundary: at 60 fps 6-7 frames a second had no step and the next
+      had two, and with V-Sync at 120 fps 39 of 600 poses stood for 1 or 3 frames. The
+      game's step accumulator is now kept between boundaries; the log shows `[sim] step
+      phase moved by ...`.
+    - Measured after (3 starts with G-Sync at 60 fps, 1 with V-Sync at 120): every step
+      exactly 1 frame and 2 frames, with 1-2 corrections per start, mostly after a load.
+      Frame start to output 7.2 ms at 60 fps with G-Sync.
 - **Smoothing.**
   - It targets the 95th percentile of the last 120 frames instead of the slowest one,
     since one hitch raised the target for two seconds.

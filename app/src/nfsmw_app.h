@@ -248,6 +248,13 @@ class NfsmwApp : public rex::ReXApp {
     // exposicion al maximo: imagen lavada y sol reventado.
     PonerSiNadieLoPidio("readback_resolve", "fast");
 
+    // The game simulates in fixed steps of 1/60 s (freecam.cpp, [sim]); a
+    // frame without a step shows the previous pose again. With G-Sync /
+    // FreeSync the pacer keeps to a multiple of 60 under the refresh rate (60
+    // at 120 Hz): at 116 fps 4 steps a second stayed one frame instead of two,
+    // a jerk in the motion (MEASURED 2026-11-29).
+    PonerSiNadieLoPidio("frame_pacing_vrr_multiple", "60");
+
     // Contador de fps del overlay de F3, ver mas abajo.
     SetGuestFrameStats([this] { return MuestreaFotograma(); });
 

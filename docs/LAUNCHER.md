@@ -168,8 +168,15 @@ game thread where it hands over a frame (VdSwap) while Pace frames in the game t
 (the default, see [Advanced tab](#advanced-tab)), and in the GPU thread before presenting
 when it is off. Physics run on real time, so game speed is the same at any frame rate.
 
-**G-Sync / FreeSync cap.** With G-Sync / FreeSync on, the game keeps the frame rate at
-`floor(refresh - refresh² / 3600)`: 116 fps at 120 Hz. This also applies at Unlimited.
+**G-Sync / FreeSync rate.** With G-Sync / FreeSync on, the game stays under
+`floor(refresh - refresh² / 3600)` (116 fps at 120 Hz), rounded down to a multiple of the
+game's 60 simulation steps a second (`frame_pacing_vrr_multiple`, set to 60 by the game).
+That gives 60 fps at 120 Hz and 120 fps at 144 Hz, also at Unlimited.
+- Why the multiple: the game simulates in fixed steps of 1/60 s, and a frame without a
+  step shows the previous pose again.
+- Measured on 2026-11-29 at 116 fps: 4 steps a second stayed on screen for one frame and
+  the rest for two. That showed as the camera jerking briefly in fast races.
+- At 60 fps every step stays exactly one frame. More frames would only repeat poses.
 The launcher computes the same number for its notes from the current display mode
 (whole Hz) of the monitor picked, or of the primary monitor with Automatic.
 
@@ -177,9 +184,9 @@ The note next to Custom fps depends on the combination:
 
 | Target | G-Sync / FreeSync | Note |
 |---|---|---|
-| Unlimited | on | `As fast as the display shows: 116 fps at 120 Hz (G-Sync / FreeSync).` (numbers from the monitor) |
+| Unlimited | on | `As fast as the display shows evenly: 60 fps at 120 Hz (G-Sync / FreeSync, a multiple of the game's 60 steps a second).` (numbers from the monitor) |
 | Unlimited | off | `As fast as the PC allows: above the refresh rate it tears without V-Sync, even with G-Sync. Physics run on real time, so game speed is unaffected.` (warning) |
-| above the cap | on | `Paced at 116 fps: G-Sync / FreeSync keeps it under the display's 120 Hz.` |
+| a target the multiple rounds down | on | `Paced at 60 fps: the game simulates 60 steps a second, and with G-Sync / FreeSync a multiple of that under the display's 120 Hz keeps every step on screen equally long.` |
 | any other | either | `Evenly paced at N fps. Physics run on real time, so game speed is the same at any frame rate.` |
 
 **V-Sync** is greyed out while G-Sync / FreeSync is on: in that mode the game presents
@@ -194,10 +201,10 @@ under a new key (`frame/vsync3`), so older V-Sync keys in `launcher.ini` are ign
 **G-Sync / FreeSync** is off by default: on a display without variable refresh the cap
 just under the refresh rate would repeat a frame every so often. When on, the game is
 presented with V-Sync and without the display lock. Note when on: `The frame rate stays
-just under the refresh rate (116 fps at 120 Hz), with V-Sync: no tearing and no V-Sync
-lag. Measured on a 120 Hz TV: about 8 ms from frame start to screen instead of 18.5 with
-V-Sync alone. Only for displays with G-Sync or FreeSync (on others a frame repeats now and
-then).`
+under the refresh rate at a multiple of the game's 60 steps a second (60 fps at 120 Hz),
+with V-Sync: no tearing and no V-Sync lag. Measured on a 120 Hz TV: about 8 ms from frame
+start to screen instead of 18.5 with V-Sync alone. Only for displays with G-Sync or
+FreeSync (on others a frame repeats now and then).`
 
 Measured on 2026-11-29 on the player's 120 Hz TV, at 2160p with render scale 2, from
 frame start to scanout (swap chain frame statistics):

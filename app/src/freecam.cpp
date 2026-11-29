@@ -461,14 +461,117 @@ void ReapplyFov(uint8_t* base, uint32_t restored) {
 }
 }  // namespace
 
+// How the game's fixed 1/60 s simulation steps fall on the frames (2026-11-29):
+// a frame without a step shows the previous pose again, so above 60 fps each
+// pose stays on screen for a number of frames. At 120 fps every pose 2 frames;
+// at a rate that is not a multiple of 60 (116 with G-Sync) some poses only 1,
+// a jerk in the motion. Every 10 s in the log ([sim]). Game thread only.
+namespace {
+uint32_t g_frame_steps = 0;
+struct SimCadence {
+  uint32_t frames = 0;
+  uint32_t steps[4] = {};          // frames with 0, 1, 2, 3+ steps
+  uint32_t pose_frames[5] = {};    // poses shown for 1, 2, 3, 4, 5+ frames
+  uint32_t since_step = 0;
+  std::chrono::steady_clock::time_point window{};
+} g_sim;
+
+void CountSimFrame(uint32_t steps) {
+  SimCadence& s = g_sim;
+  const auto now = std::chrono::steady_clock::now();
+  if (s.window == std::chrono::steady_clock::time_point{}) {
+    s.window = now;
+  }
+  ++s.frames;
+  ++s.steps[std::min<uint32_t>(steps, 3)];
+  ++s.since_step;
+  if (steps) {
+    ++s.pose_frames[std::min<uint32_t>(s.since_step, 5) - 1];
+    s.since_step = 0;
+  }
+  if (now - s.window >= std::chrono::seconds(10)) {
+    if (s.steps[1] + s.steps[2] + s.steps[3]) {
+      REXLOG_INFO(
+          "[sim] 10 s: {} frames; game steps per frame 0: {}, 1: {}, 2: {}, 3+: {} | frames each "
+          "pose was shown 1: {}, 2: {}, 3: {}, 4: {}, 5+: {}",
+          s.frames, s.steps[0], s.steps[1], s.steps[2], s.steps[3], s.pose_frames[0],
+          s.pose_frames[1], s.pose_frames[2], s.pose_frames[3], s.pose_frames[4]);
+    }
+    const uint32_t since = s.since_step;
+    s = SimCadence{};
+    s.since_step = since;
+    s.window = now;
+  }
+}
+}  // namespace
+
+// The step phase (2026-11-29). At a frame rate that is a multiple of the
+// simulation rate (k frames per step: 60 fps k = 1, 120 fps k = 2) every step
+// stays on screen for k frames, but only while the game's accumulator is not
+// near a step boundary when a frame starts: there the clock's own jitter puts
+// the step into one frame or the next, a frame without a step and one with two
+// (MEASURED at 60 fps with G-Sync: one start every pose for one frame, another
+// 6-7 a second for none and the next for two; with V-Sync the TV's 120.0005 Hz
+// moves the phase through a boundary every quarter hour or so). The
+// accumulator (stepper +28, a float in steps, the fraction left after this
+// frame's steps; +32 the step length in seconds) is put back in the middle
+// between boundaries whenever it comes within a quarter frame of one: the
+// game's time moves by a few ms once, invisibly.
+namespace {
+uint8_t g_recent_steps[120] = {};
+uint32_t g_recent_index = 0, g_recent_count = 0, g_recent_sum = 0;
+uint32_t g_phase_corrections = 0;
+
+void KeepStepPhase(uint8_t* base, uint32_t stepper, uint32_t steps) {
+  // Frames per step over the last 120 frames.
+  g_recent_sum -= g_recent_steps[g_recent_index];
+  g_recent_steps[g_recent_index] = uint8_t(std::min<uint32_t>(steps, 255));
+  g_recent_sum += g_recent_steps[g_recent_index];
+  g_recent_index = (g_recent_index + 1) % 120;
+  g_recent_count = std::min<uint32_t>(g_recent_count + 1, 120);
+  if (g_recent_count < 120 || !g_recent_sum || !stepper) {
+    return;
+  }
+  const double ratio = 120.0 / double(g_recent_sum);
+  const double k = std::round(ratio);
+  if (k < 1.0 || std::abs(ratio - k) > 0.02) {
+    return;  // not a multiple of the simulation rate: no fixed phase
+  }
+  const float fraction = LoadFloat(base, stepper + 28);
+  const float step_seconds = LoadFloat(base, stepper + 32);
+  if (!(fraction >= 0.0f && fraction < 1.0f) || !(step_seconds > 0.0f)) {
+    return;
+  }
+  const double slot = 1.0 / k;  // a frame, in steps
+  const double offset = std::fmod(double(fraction), slot) - slot / 2.0;
+  if (std::abs(offset) <= slot / 4.0) {
+    return;
+  }
+  StoreFloat(base, stepper + 28, float(double(fraction) - offset));
+  ++g_phase_corrections;
+  static auto last_log = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last_log > std::chrono::seconds(5)) {
+    last_log = now;
+    REXLOG_INFO("[sim] step phase moved by {:+.1f} ms ({} frame(s) per step, {} so far)",
+                -offset * step_seconds * 1000.0, int(k), g_phase_corrections);
+  }
+}
+}  // namespace
+
 // The frame's simulation: in photo mode no step and a time step of 0.
 extern "C" REX_FUNC(sub_823A2320) {
   const bool photo = PhotoMode();
   g_photo_frame.store(photo);
+  g_frame_steps = 0;
+  const uint32_t stepper = ctx.r3.u32;
   __imp__sub_823A2320(ctx, base);
   if (photo) {
     ctx.f1.f64 = 0.0;
+  } else {
+    KeepStepPhase(base, stepper, g_frame_steps);
   }
+  CountSimFrame(g_frame_steps);
 }
 
 extern "C" REX_FUNC(sub_823AFBF8) {
@@ -511,6 +614,7 @@ extern "C" REX_FUNC(sub_823A2098) {
   if (g_photo_frame.load()) {
     ctx.r4.u64 = 0;
   }
+  g_frame_steps += ctx.r4.u32;  // [sim] cadence
   __imp__sub_823A2098(ctx, base);
 }
 

@@ -130,7 +130,7 @@ marks, not visible at 120 fps).
 | G-Sync / FreeSync, presents | the UI repainted on every monitor refresh, **180 presents for 60 frames**, tearing despite VRR | **one present per game frame**, VRR stays in range |
 | V-Sync | locked to the display's *nominal* rate, a hitch every 8.3 s on a 120.24 Hz panel | frame clock locked to the compositor's real refresh |
 | Tearing at 120 fps on a 120 Hz VRR display | V-Sync off: **23 % of the presents** came sooner than a refresh, each one a tear | V-Sync on by default: every frame shown 8.2–8.5 ms after the previous, none twice, same latency (11.8 ms frame start → present) |
-| Unlimited on a 120 Hz VRR display | 195–530 fps, tearing (V-Sync off) or a refresh of extra latency (V-Sync on) | **G-Sync / FreeSync mode**: paced at 116 fps (refresh − refresh² / 3600), presented with V-Sync |
+| Unlimited on a 120 Hz VRR display | 195–530 fps, tearing (V-Sync off) or a refresh of extra latency (V-Sync on) | **G-Sync / FreeSync mode**: paced under refresh − refresh² / 3600 at a multiple of the game's 60 simulation steps a second (60 fps at 120 Hz; at 116 fps 4 steps a second stayed one frame instead of two, a visible jerk), presented with V-Sync |
 
 "Before" is the original where it says so, otherwise this fork's earlier state on the way
 there.

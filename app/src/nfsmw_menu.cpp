@@ -499,10 +499,12 @@ void NfsmwMenuDialog::OnDraw(ImGuiIO& io) {
       }
       MarcaVivo("applies instantly");
       ImGui::TextColored(ImColor(kTextoAtenuado),
-                         "For displays with variable refresh: the frame rate stays just under "
-                         "the refresh rate (116 fps at 120 Hz, also at Unlimited) and V-Sync "
-                         "is on: no tearing, no V-Sync lag. Above the refresh rate G-Sync "
-                         "cannot work, so Unlimited without it tears.");
+                         "For displays with variable refresh: the frame rate stays under the "
+                         "refresh rate at a multiple of the game's 60 simulation steps a second "
+                         "(60 fps at 120 Hz, 120 at 144 Hz, also at Unlimited), so every step "
+                         "stays on screen equally long, and V-Sync is on: no tearing, no V-Sync "
+                         "lag. Above the refresh rate G-Sync cannot work, so Unlimited without "
+                         "it tears.");
     }
 
     // Frame rate: the pacer (frame_pacing_fps), live. The old presenter limiter

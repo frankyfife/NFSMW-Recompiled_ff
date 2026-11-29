@@ -959,10 +959,19 @@ void LauncherWindow::refresh() {
       hz = int(mode.dmDisplayFrequency);
     }
   }
-  const int cap = hz > 1 ? int(std::floor(hz - hz * hz / 3600.0)) : 0;
+  // G-Sync / FreeSync: under the refresh rate, and a multiple of the game's 60
+  // simulation steps a second (the game sets frame_pacing_vrr_multiple 60):
+  // at 116 fps 4 steps a second stayed one frame instead of two, a jerk.
+  const int vrrCap = hz > 1 ? int(std::floor(hz - hz * hz / 3600.0)) : 0;
+  const int cap = vrrCap >= 60 ? vrrCap / 60 * 60 : vrrCap;
+  int vrrRate = (fps == 0 || (cap && fps > cap)) ? cap : fps;
+  if (vrrRate >= 60) {
+    vrrRate = vrrRate / 60 * 60;
+  }
   if (fps == 0 && vrr) {
-    setNote(fpsNote_, cap ? QStringLiteral("As fast as the display shows: %1 fps at %2 Hz "
-                                           "(G-Sync / FreeSync).")
+    setNote(fpsNote_, cap ? QStringLiteral("As fast as the display shows evenly: %1 fps at %2 Hz "
+                                           "(G-Sync / FreeSync, a multiple of the game's 60 "
+                                           "steps a second).")
                                 .arg(cap)
                                 .arg(hz)
                           : QStringLiteral("As fast as the display shows (G-Sync / FreeSync)."));
@@ -971,10 +980,11 @@ void LauncherWindow::refresh() {
                                      "without V-Sync, even with G-Sync. Physics run on real "
                                      "time, so game speed is unaffected."),
             "warn");
-  } else if (vrr && cap && fps > cap) {
-    setNote(fpsNote_, QStringLiteral("Paced at %1 fps: G-Sync / FreeSync keeps it under the "
-                                     "display's %2 Hz.")
-                          .arg(cap)
+  } else if (vrr && cap && vrrRate != fps) {
+    setNote(fpsNote_, QStringLiteral("Paced at %1 fps: the game simulates 60 steps a second, and "
+                                     "with G-Sync / FreeSync a multiple of that under the "
+                                     "display's %2 Hz keeps every step on screen equally long.")
+                          .arg(vrrRate)
                           .arg(hz));
   } else {
     setNote(fpsNote_, QStringLiteral("Evenly paced at %1 fps. Physics run on real time, so game "
@@ -996,8 +1006,9 @@ void LauncherWindow::refresh() {
             "warn");
   }
   if (vrr) {
-    setNote(vrrNote_, QStringLiteral("The frame rate stays just under the refresh rate%1, with "
-                                     "V-Sync: no tearing and no V-Sync lag. Measured on a "
+    setNote(vrrNote_, QStringLiteral("The frame rate stays under the refresh rate at a multiple "
+                                     "of the game's 60 steps a second%1, with V-Sync: no tearing "
+                                     "and no V-Sync lag. Measured on a "
                                      "120 Hz TV: about 8 ms from frame start to screen instead "
                                      "of 18.5 with V-Sync alone. Only for displays with G-Sync "
                                      "or FreeSync (on others a frame repeats now and then).")
@@ -1006,8 +1017,9 @@ void LauncherWindow::refresh() {
             "hot");
   } else {
     setNote(vrrNote_, QStringLiteral("For displays with variable refresh: keeps the frame rate "
-                                     "inside the range G-Sync / FreeSync can follow (116 fps at "
-                                     "120 Hz), so Unlimited or a high target does not tear."));
+                                     "inside the range G-Sync / FreeSync can follow, at a "
+                                     "multiple of the game's 60 steps a second (60 fps at "
+                                     "120 Hz, 120 at 144 Hz), so the motion stays even."));
   }
 
   // HDR output: brightness in nits, only with HDR on.

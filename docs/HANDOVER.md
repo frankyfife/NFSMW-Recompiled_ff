@@ -52,11 +52,20 @@ later.
 - **Settings:** set at the user's request in the evening: G-Sync mode, low-latency
   and adaptive pacing on, about 8 ms from frame start to screen (section D). That also
   turned up an adaptive pacing bug of the new pacing (20 fps), now fixed.
-- **Camera jerks in races (user report):** with G-Sync the 95th-percentile smoothing
-  let the slowest 5 % of frames out late, and the TV showed each one at once. Fixed:
-  with VRR the smoothing covers every frame up to the median plus the smoothing limit.
-  The `[latency]` line counts late frames. Two real game hitches (31 and 40 ms, "no game
-  commands", probably streaming at speed) remain.
+- **Camera jerks in races (user report).** The real cause: NFSMW simulates in fixed
+  1/60 s steps (fixed-step accumulator `sub_823A2320`; stepper +28 = fraction of a step
+  left, +32 = step length).
+  - At 116 fps (G-Sync cap) 4 steps a second stayed on screen for one frame instead of
+    two.
+  - Fixed in two parts. With VRR the pacer keeps a multiple of 60 under the refresh
+    (`frame_pacing_vrr_multiple`, the app sets 60): 60 fps at 120 Hz. And the app keeps
+    the step accumulator between boundaries (freecam.cpp `KeepStepPhase`), because at a
+    boundary the clock jitter moved steps between frames, also with V-Sync at 120.
+  - The `[sim]` log line shows the cadence every 10 s. Measured: every step exactly 1
+    frame (G-Sync 60) or 2 frames (V-Sync 120).
+  - The earlier VRR smoothing change (median + limit instead of p95) stays but was not
+    the cause.
+  - Two real game hitches (31 and 40 ms, "no game commands", probably streaming) remain.
 - **HDR output (new):** `hdr_output`, `hdr_paper_white_nits`, `hdr_peak_nits`; launcher
   Display card and Esc menu VIDEO tab.
   - The SDR picture becomes scRGB: highlights stretched up to the peak, UI at the paper
