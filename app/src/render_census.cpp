@@ -792,6 +792,9 @@ extern "C" REX_FUNC(sub_82598868) {
     __imp__sub_82598868(ctx, base);
   }
 }
+// Frames the game has handed over (its D3D Swap returned), for the watchdog.
+std::atomic<uint64_t> g_nfsmw_swaps{0};
+
 extern "C" REX_FUNC(__imp__sub_825989D8);
 extern "C" REX_FUNC(sub_825989D8) {
   if (REXCVAR_GET(render_census)) {
@@ -807,6 +810,9 @@ extern "C" REX_FUNC(sub_825989D8) {
     __imp__sub_825989D8(ctx, base);
   }
   RenderCaptureSwapDone();
+  // Frames the game handed over: the watchdog (nfsmw_app.h) counts them as
+  // progress.
+  g_nfsmw_swaps.fetch_add(1, std::memory_order_relaxed);
   // The pacing wait after the hand-off (SDK VdSwap, frame_pacing_after_swap):
   // the Swap has kicked the frame's commands, and the native renderer has it;
   // the game waits here for its next frame's turn instead of in VdSwap, where

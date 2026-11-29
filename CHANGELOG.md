@@ -25,6 +25,14 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
 
 ### Fixed
 
+- **The watchdog no longer reports "stuck" while the game runs.**
+  - It raised `[watchdog] 5 s without a single register changing` in about a third of
+    the test runs, at loads and in still menus. In that very window the game presented
+    59.6 frames a second.
+  - It samples the threads' registers once a second, and the game thread spends most
+    of each frame in the pacing wait with the same registers.
+  - Frames handed over now count as moving. Measured: 0 alarms in 3 runs; the race
+    world loads in 1.7 s.
 - **A frame stuck in the swap chain queue.** With V-Sync and the game paced at the
   refresh rate (120 fps at 120 Hz), one start in two kept one frame queued for the whole
   session. Measured, same settings: each image waited 8.1 ms instead of 0.27 ms before

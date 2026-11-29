@@ -46,6 +46,9 @@
 REXCVAR_DECLARE(bool, black_edition);
 REXCVAR_DECLARE(bool, unlock_all);
 
+// Frames the game has handed over (render_census.cpp, its Swap hook).
+extern std::atomic<uint64_t> g_nfsmw_swaps;
+
 class NfsmwApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -564,6 +567,14 @@ class NfsmwApp : public rex::ReXApp {
         firma = (firma ^ id_hilo) * 1099511628211ull;
         firma = (firma ^ huella) * 1099511628211ull;
       }
+      // Frames handed over count as moving (2026-11-29). The registers are
+      // sampled once a second, and the game thread spends most of every frame
+      // in the pacing wait, always with the same registers; in a still menu or
+      // on a loading screen the other threads wait too. That raised "stuck" for
+      // 5-9 s while the game presented 60 frames a second (MEASURED in the
+      // test runs: [VdSwap fps] 59.6 in the very window). A real hang hands
+      // over no frames.
+      firma = (firma ^ g_nfsmw_swaps.load(std::memory_order_relaxed)) * 1099511628211ull;
 
       // INSTANTANEA PERIODICA, PASE LO QUE PASE.
       //
@@ -604,7 +615,7 @@ class NfsmwApp : public rex::ReXApp {
       desde_ultimo_volcado = 0;
 
       REXLOG_ERROR("[watchdog] {} s without a single register changing in any of the {} game "
-                   "threads. This is not slowness: it is stuck.",
+                   "threads and without a frame. This is not slowness: it is stuck.",
                    quietos, hilos.size());
       VolcarHilos(hilos, true);
       avisado = true;

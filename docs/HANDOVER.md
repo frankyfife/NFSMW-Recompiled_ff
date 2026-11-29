@@ -84,10 +84,17 @@ settings; section D has what was set and why.
     finds HDR good.
   - Possible next step: the native renderer could stretch only the 3D scene, before the
     HUD is drawn. It would need to know where the game's visual treatment pass ends.
-- **Still open:**
-  - `[watchdog] 5 s without a single register changing in any of the 17 game
-    threads`. It appears during the race load in about a third of the test runs, and
-    already did before 2026-11-29. Is it a real 5 s stall of the load?
+- **The watchdog's "stuck" alarm was false. Fixed.**
+  - It came in about a third of the test runs, at loads and in still menus, and
+    already did before 2026-11-29.
+  - In the very window it named, the game presented 59.6 frames a second.
+  - The watchdog samples the threads' registers once a second. The game thread spends
+    most of each frame in the pacing wait, always with the same registers, and on a
+    loading screen or in a menu the others wait too.
+  - Frames handed over (`g_nfsmw_swaps`, counted in the Swap hook) now count as
+    moving. Measured: 0 alarms in 3 runs.
+  - The race world loads in 1.7 s (from the world files to the player camera).
+- **Still open:** nothing from today's work order.
 - **Latency now, from frame start to screen** (how to measure: `tools/audiodiag/README.txt`,
   "Frame pacing measurements"):
 
