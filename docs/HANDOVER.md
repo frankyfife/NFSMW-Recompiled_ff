@@ -49,6 +49,9 @@ later.
   - B9: the GPU command thread waits 82 % of the time, and the native skip check is
     0.13 %.
   - B10: input does not show in the game thread profile.
+- **Settings:** set at the user's request in the evening: G-Sync mode, low-latency
+  and adaptive pacing on, about 8 ms from frame start to screen (section D). That also
+  turned up an adaptive pacing bug of the new pacing (20 fps), now fixed.
 - **Still open:**
   - `[watchdog] 5 s without a single register changing in any of the 17 game
     threads`. It appears during the race load in about a third of the test runs, and
@@ -265,20 +268,44 @@ CSV, PresentMon or CapFrameX, the `[latency]` and `[present]` log lines, or
   - `7929767`: audio worker and XMA decoder at time-critical priority on
     PC, against drop-outs when the CPU is full.
 
-### D. Settings (later, only when the user asks)
+### D. Settings (set on 2026-11-29, at the user's request)
 
-The player's launcher settings, from `build\launcher.ini` on 2026-11-29:
+The player's launcher settings before, in `build\launcher.ini`:
 - custom 120 fps;
 - V-Sync on;
-- G-Sync / FreeSync mode (`frame_pacing_vrr`) **off**;
+- G-Sync / FreeSync mode (`frame_pacing_vrr`) off;
 - display lock 1;
 - adaptive pacing off;
 - low-latency mode off;
 - smoothing 6 ms.
 
-On a 120 Hz VRR TV the usual candidates would be the G-Sync mode (116 cap,
-presented with V-Sync), the low-latency mode and less smoothing. Measure
-each one, and do not change anything without the user.
+The backup is in `build\backup_settings_20261129\`.
+
+The measurements were taken on the player's 120 Hz TV, at 2160p with render scale 2,
+from frame start to scanout (`tools/audiodiag/README.txt`):
+
+| Setting | Frame start to scanout | Present interval sd |
+|---|---|---|
+| V-Sync | 18.5 ms | 0.10-0.14 ms |
+| V-Sync + low-latency | 18.6 ms | 0.08 ms |
+| G-Sync mode | about 8 ms | 0.09-0.11 ms |
+| G-Sync mode + low-latency + adaptive, after the adaptive fix | about 8.3 ms | 0.09 ms |
+
+The TV follows the 116 fps: it refreshes every 8.61 ms, so G-Sync is on in the driver.
+The mode presents with V-Sync, so it cannot tear. The user had switched G-Sync off
+earlier because of tearing; that was before the mode forced V-Sync and the 116 cap.
+
+**Set:** G-Sync / FreeSync mode on, low-latency on and adaptive pacing on (both
+launcher defaults; neutral at the cap). Everything else is unchanged.
+
+`build\nfsmw.toml` was unreadable: it was from 2026-10-03, with the unescaped paths of
+defect A1, so the game dropped it at every start. It was rewritten valid, with the same
+values and `frame_pacing_vrr = true`. The launcher passes everything on the command
+line anyway.
+
+The first race after every new build stutters for a few seconds while the shader
+pipelines are built (measured: hitches up to 166 ms in the first 5 s of driving, none
+in the next run).
 
 ## Projekt
 

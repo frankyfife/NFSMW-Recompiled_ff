@@ -537,10 +537,11 @@ QWidget* LauncherWindow::buildAdvanced() {
   pacingAtGuest_ = new ToggleSwitch(QStringLiteral("Pace frames in the game thread"));
   latency->addWide(pacingAtGuest_);
   addNote(latency, QStringLiteral(
-                       "The game waits for its turn when it hands over a frame, as on the "
-                       "console, so it cannot queue frames ahead. Measured 50 → 19 ms from "
-                       "frame to screen at 60 fps. Needs a frame rate target (or G-Sync / "
-                       "FreeSync): at Unlimited nothing is paced."));
+                       "The game waits for its turn right after handing over a frame, so it "
+                       "cannot queue frames ahead and a finished frame goes out at once. "
+                       "Measured at 120 fps with V-Sync: 18.5 ms from frame start to screen "
+                       "(22.3 when the wait came before the hand-over). Needs a frame rate "
+                       "target (or G-Sync / FreeSync): at Unlimited nothing is paced."));
   lowLatency_ = new ToggleSwitch(QStringLiteral("Low-latency mode (like NVIDIA Reflex)"));
   latency->addWide(lowLatency_);
   addNote(latency, QStringLiteral(
@@ -563,16 +564,17 @@ QWidget* LauncherWindow::buildAdvanced() {
   smh->addStretch(1);
   latency->addRow(QStringLiteral("Smoothing (ms)"), smoothRow);
   addNote(latency, QStringLiteral(
-                       "Every frame is shown the same time after the game releases it, for "
-                       "even frame times. Uses the slowest recent frame, up to this limit. "
-                       "0 = show as soon as possible."));
+                       "Every frame is shown the same time after the game starts it (the 95th "
+                       "percentile of recent frames), for even frame times. A frame is held "
+                       "back at most this long. 0 = show as soon as possible."));
   displayLock_ = new Segmented(
       {QStringLiteral("Never"), QStringLiteral("With V-Sync"), QStringLiteral("Always")});
   latency->addRow(QStringLiteral("Lock to display"), displayLock_);
   addNote(latency, QStringLiteral(
-                       "Aligns the frame clock with the monitor's real refresh. Needed with "
-                       "V-Sync on a fixed refresh display; never used with G-Sync / FreeSync "
-                       "on (it would round 116 fps back up to 120)."));
+                       "Aligns the frame clock with the monitor's real refresh, and times every "
+                       "frame to be ready mid-refresh. Needed with V-Sync on a fixed refresh "
+                       "display; never used with G-Sync / FreeSync on (it would round 116 fps "
+                       "back up to 120)."));
   presentPerFrame_ = new ToggleSwitch(QStringLiteral("One present per game frame"));
   latency->addWide(presentPerFrame_);
   addNote(latency, QStringLiteral(
@@ -959,7 +961,8 @@ void LauncherWindow::refresh() {
                                        "that comes a hair before the display is ready."));
   } else if (vsync_->isChecked()) {
     setNote(vsyncNote_, QStringLiteral("Every frame waits for the monitor's refresh: no tearing. "
-                                       "Measured: no extra latency."));
+                                       "Measured at 120 Hz: 18.5 ms from frame start to screen; "
+                                       "with G-Sync / FreeSync about 8."));
   } else {
     setNote(vsyncNote_, QStringLiteral("Frames faster than the monitor's refresh tear (at 120 fps "
                                        "on 120 Hz: about a quarter of them)."),
@@ -967,9 +970,10 @@ void LauncherWindow::refresh() {
   }
   if (vrr) {
     setNote(vrrNote_, QStringLiteral("The frame rate stays just under the refresh rate%1, with "
-                                     "V-Sync: no tearing and no V-Sync lag. Only for displays "
-                                     "with G-Sync or FreeSync (on others a frame repeats now "
-                                     "and then).")
+                                     "V-Sync: no tearing and no V-Sync lag. Measured on a "
+                                     "120 Hz TV: about 8 ms from frame start to screen instead "
+                                     "of 18.5 with V-Sync alone. Only for displays with G-Sync "
+                                     "or FreeSync (on others a frame repeats now and then).")
                           .arg(cap ? QStringLiteral(" (%1 fps at %2 Hz)").arg(cap).arg(hz)
                                    : QString()),
             "hot");

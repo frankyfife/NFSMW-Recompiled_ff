@@ -170,7 +170,8 @@ The note next to Custom fps depends on the combination:
 **V-Sync** is greyed out while G-Sync / FreeSync is on: in that mode the game presents
 with V-Sync anyway, and the note reads `On with G-Sync / FreeSync: it only holds back a
 frame that comes a hair before the display is ready.` With V-Sync on: `Every frame waits
-for the monitor's refresh: no tearing. Measured: no extra latency.` With V-Sync off
+for the monitor's refresh: no tearing. Measured at 120 Hz: 18.5 ms from frame start to
+screen; with G-Sync / FreeSync about 8.` With V-Sync off
 (warning): `Frames faster than the monitor's refresh tear (at 120 fps on 120 Hz: about a
 quarter of them).` V-Sync has been on by default since 2026-10-01; the setting is stored
 under a new key (`frame/vsync3`), so older V-Sync keys in `launcher.ini` are ignored.
@@ -179,7 +180,16 @@ under a new key (`frame/vsync3`), so older V-Sync keys in `launcher.ini` are ign
 just under the refresh rate would repeat a frame every so often. When on, the game is
 presented with V-Sync and without the display lock. Note when on: `The frame rate stays
 just under the refresh rate (116 fps at 120 Hz), with V-Sync: no tearing and no V-Sync
-lag. Only for displays with G-Sync or FreeSync (on others a frame repeats now and then).`
+lag. Measured on a 120 Hz TV: about 8 ms from frame start to screen instead of 18.5 with
+V-Sync alone. Only for displays with G-Sync or FreeSync (on others a frame repeats now and
+then).`
+
+Measured on 2026-11-29 on the player's 120 Hz TV, at 2160p with render scale 2, from
+frame start to scanout (swap chain frame statistics):
+- G-Sync / FreeSync mode: about 8 ms, with presents 8.35-8.90 ms apart.
+- V-Sync alone: 18.5 ms, because each frame also waits for the next refresh and one more.
+
+The player's launcher has used G-Sync / FreeSync mode since then.
 
 ### Image quality
 
@@ -217,13 +227,13 @@ The switches added while working on latency and stutter. Every switch is on by d
 A greyed-out option is still passed with its value; it just has no effect in that
 combination.
 
-- **Pace frames in the game thread.** The pacing is applied where the game hands over a
-  frame (VdSwap), as on the console, so the game cannot queue frames ahead. Measured
-  50 → 19 ms from frame to screen at 60 fps. It needs a frame rate target or
-  G-Sync / FreeSync: at Unlimited nothing is paced. Since 2026-11-29 the game waits for
-  its turn after handing the frame over, not before (`frame_pacing_after_swap`, on by
-  default, no launcher option), so a finished frame no longer waits a whole period.
-  Measured at 120 fps with V-Sync: 18.5-18.9 ms from frame start to scanout, was 22.3.
+- **Pace frames in the game thread.** The game waits for its turn in its own thread, as on
+  the console, so it cannot queue frames ahead. Measured 50 → 19 ms from frame to screen
+  at 60 fps (2026-10). It needs a frame rate target or G-Sync / FreeSync: at Unlimited
+  nothing is paced. Since 2026-11-29 the game waits right after handing the frame over,
+  not before (`frame_pacing_after_swap`, on by default, no launcher option), so a finished
+  frame no longer waits a whole period. Measured at 120 fps with V-Sync: 18.5-18.9 ms from
+  frame start to scanout, was 22.3. The launcher's note says the same.
 - **Low-latency mode.** The game starts the next frame, and reads the controller, only
   once the previous one is drawn and on its way to the screen. Works at every frame rate.
   Since 2026-11-29 it waits after the frame is handed over (measured uncapped while
@@ -232,7 +242,7 @@ combination.
   holds evenly (the 90th percentile of recent frames) instead of alternating fast and
   slow frames. The launcher's note: the native renderer holds about 270 fps (210 at 4×
   render scale), so this only matters for higher targets.
-- **Smoothing (ms).** Every frame is shown the same time after the game releases it, for
+- **Smoothing (ms).** Every frame is shown the same time after the game starts it, for
   even frame times. It uses the 95th percentile of the last 120 frames; this limit is the
   longest a frame is held back. 0 = show as soon as possible.
 - **Lock to display.** Aligns the frame clock with the monitor's real refresh (as the

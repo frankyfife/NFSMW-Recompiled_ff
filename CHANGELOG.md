@@ -113,6 +113,15 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
     - Measured uncapped without V-Sync while driving, two runs each: the same within the
       spread (377-387 fps, 4.7-4.9 ms frame start to output).
     - A first measurement of 652 fps was taken in the menu, so it does not count.
+  - Adaptive pacing (`frame_pacing_adaptive`, the launcher's default) measured a frame's
+    demand from before the previous frame's wait, so it counted the whole period and
+    raised it 2 % a frame. With the wait after the hand-off it fell to 20 fps. It now
+    measures from the frame's start to the end of its low-latency wait. Measured at
+    2160p, render scale 2: 116.0 fps with G-Sync and 120.0 fps with V-Sync, present
+    interval sd 0.09 / 0.10 ms.
+  - **G-Sync / FreeSync mode measured on a 120 Hz TV** (2160p, render scale 2): about
+    8 ms from frame start to screen (6.4 ms to the output, 1.6 ms Present to scanout).
+    With V-Sync alone it is 18.5 ms. Presents come 8.35-8.90 ms apart.
 - **Smoothing.**
   - It targets the 95th percentile of the last 120 frames instead of the slowest one,
     since one hitch raised the target for two seconds.
