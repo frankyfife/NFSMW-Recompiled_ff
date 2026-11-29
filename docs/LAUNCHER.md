@@ -226,6 +226,8 @@ combination.
   Measured at 120 fps with V-Sync: 18.5-18.9 ms from frame start to scanout, was 22.3.
 - **Low-latency mode.** The game starts the next frame, and reads the controller, only
   once the previous one is drawn and on its way to the screen. Works at every frame rate.
+  Since 2026-11-29 it waits after the frame is handed over. Measured uncapped: 652 fps
+  instead of 385-390.
 - **Adaptive pacing.** When a scene cannot hold the target, the game is paced at what it
   holds evenly (the 90th percentile of recent frames) instead of alternating fast and
   slow frames. The launcher's note: the native renderer holds about 270 fps (210 at 4×
