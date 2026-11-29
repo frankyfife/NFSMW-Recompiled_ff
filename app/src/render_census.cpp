@@ -8,6 +8,13 @@
 #include <vector>
 #include <algorithm>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
@@ -800,6 +807,17 @@ extern "C" REX_FUNC(sub_825989D8) {
     __imp__sub_825989D8(ctx, base);
   }
   RenderCaptureSwapDone();
+  // The pacing wait after the hand-off (SDK VdSwap, frame_pacing_after_swap):
+  // the Swap has kicked the frame's commands, and the native renderer has it;
+  // the game waits here for its next frame's turn instead of in VdSwap, where
+  // the finished frame waited with it (2026-11-29).
+#if defined(_WIN32)
+  static const auto pace_after_swap = reinterpret_cast<void (*)()>(
+      GetProcAddress(GetModuleHandleW(L"rexruntime.dll"), "rex_pace_after_swap"));
+  if (pace_after_swap) {
+    pace_after_swap();
+  }
+#endif
 }
 extern "C" REX_FUNC(__imp__sub_82598FC8);
 extern "C" REX_FUNC(sub_82598FC8) {

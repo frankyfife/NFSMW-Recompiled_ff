@@ -14,7 +14,10 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
   Present, and frame start to output took 14.5 ms instead of 10.8. The presenter now
   notices the queued frame and skips one present, which drains the queue. After the fix,
   4 of 4 starts ended at 0.25-0.31 ms and 10.6-10.7 ms; two of them drained once at
-  startup.
+  startup. Later that day the threshold went from 60 % to 30 % of the present interval:
+  how long a queued frame blocks depends on where in the refresh the image is ready.
+  It now also drains what menu transitions leave queued (3-5 times per start, all in
+  menus and loads), never while driving.
 
 - **Settings saved from the Esc menu are read again.**
   - String values are now escaped for TOML (`parche_ff.py`, SDK `cvar.cpp`). The
@@ -87,6 +90,36 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
     `.original` copies threw away later patches. Tested: all ten patches applied and
     reverted in reverse order give back SDK HEAD exactly.
   - `CONSTRUIR.bat` names the git reset on an SDK build failure.
+
+### Changed
+
+- **Lower latency: the pacing wait comes after the hand-off.** The game used to wait for
+  its frame's turn inside VdSwap, before the finished frame's commands reached the GPU,
+  so every frame carried a whole period from input read to screen. Now the game's Swap
+  hook calls `rex_pace_after_swap` and waits there: the frame goes out at once
+  (`frame_pacing_after_swap`, on by default; off restores the old behaviour).
+  - With V-Sync the pacer starts each frame so that it is ready in the middle of a
+    refresh. It uses the frame's measured duration and the vblank the display really
+    scans out on, from the swap chain's frame statistics; the compositor's own value
+    was 2.5 ms off in one start of three.
+  - Measured at the player's settings (120 fps, 120 Hz, V-Sync), frame start to
+    scanout: **18.5-18.9 ms in 8 of 8 starts, was 22.3-23.0 ms**. No repeated refresh
+    in 3000, presents 8.07-8.61 ms apart (p1-p99).
+  - With a fixed phase instead, the frame landed near the refresh boundary and one frame
+    stayed queued for good (24-26 ms).
+- **Smoothing.**
+  - It targets the 95th percentile of the last 120 frames instead of the slowest one,
+    since one hitch raised the target for two seconds.
+  - It evens out the native renderer's part too.
+  - `frame_pacing_smooth_max_ms` now caps how long a frame is held back, not the target.
+  - Measured with G-Sync at 116 fps: presents with a standard deviation of 0.14 ms (old
+    pacing 0.19 ms), and frame start to output 6.4 ms (old pacing 12.0 ms).
+- **Pacer details.**
+  - Under V-Sync the refresh count rounds up, so an adaptive 80-119 fps no longer turns
+    into 120 at 120 Hz.
+  - Without V-Sync lock, a late frame restarts the clock instead of shortening the next
+    interval.
+  - The final wait spins without giving the core away.
 
 ## [ff fork] - 2026-11-10
 

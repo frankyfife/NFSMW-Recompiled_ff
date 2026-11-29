@@ -33,6 +33,7 @@ FICHEROS = [
     "include/rex/platform/fpscr.h",
     "src/graphics/graphics_system.cpp",
     "src/graphics/command_processor.cpp",
+    "include/rex/graphics/command_processor.h",
     "include/rex/graphics/d3d12/command_processor.h",
     "src/graphics/d3d12/command_processor.cpp",
     "src/kernel/xboxkrnl/xboxkrnl_video.cpp",

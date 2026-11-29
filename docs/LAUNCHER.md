@@ -220,7 +220,10 @@ combination.
 - **Pace frames in the game thread.** The pacing is applied where the game hands over a
   frame (VdSwap), as on the console, so the game cannot queue frames ahead. Measured
   50 → 19 ms from frame to screen at 60 fps. It needs a frame rate target or
-  G-Sync / FreeSync: at Unlimited nothing is paced.
+  G-Sync / FreeSync: at Unlimited nothing is paced. Since 2026-11-29 the game waits for
+  its turn after handing the frame over, not before (`frame_pacing_after_swap`, on by
+  default, no launcher option), so a finished frame no longer waits a whole period.
+  Measured at 120 fps with V-Sync: 18.5-18.9 ms from frame start to scanout, was 22.3.
 - **Low-latency mode.** The game starts the next frame, and reads the controller, only
   once the previous one is drawn and on its way to the screen. Works at every frame rate.
 - **Adaptive pacing.** When a scene cannot hold the target, the game is paced at what it
@@ -228,10 +231,12 @@ combination.
   slow frames. The launcher's note: the native renderer holds about 270 fps (210 at 4×
   render scale), so this only matters for higher targets.
 - **Smoothing (ms).** Every frame is shown the same time after the game releases it, for
-  even frame times. It uses the slowest recent frame, up to this limit. 0 = show as soon
-  as possible.
+  even frame times. It uses the 95th percentile of the last 120 frames; this limit is the
+  longest a frame is held back. 0 = show as soon as possible.
 - **Lock to display.** Aligns the frame clock with the monitor's real refresh (as the
-  compositor reports it). Needed with V-Sync on a fixed refresh display. Never used with
+  compositor reports it) and with the vblank the display scans out on (from the swap
+  chain's frame statistics). With V-Sync each frame is started so that it is ready in the
+  middle of a refresh. Needed with V-Sync on a fixed refresh display. Never used with
   G-Sync / FreeSync on: there the reported refresh follows the game's own presents, and
   the lock would round 116 fps back up to 120.
 - **One present per game frame.** While the game delivers frames, the overlay is only

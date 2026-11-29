@@ -15,6 +15,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -120,8 +121,23 @@ inline bool VrrMode() {
   return exists && rex::cvar::Query<bool>("frame_pacing_vrr");
 }
 
+// The latest vblank a presented frame was scanned out on (the swap chain's
+// frame statistics, SyncQPCTime, in host ticks), set by the D3D12 presenter;
+// 0 unknown. Same DLL as VdSwap (rexruntime), so the same variable. The
+// display lock anchors its phase on it: the compositor's qpcVBlank was 2.5 ms
+// (30 % of the refresh) off the real scanout in one start of three, MEASURED
+// 2026-11-29 against the frame statistics, the same in every other start.
+inline std::atomic<uint64_t>& ScanoutVblankTicks() {
+  static std::atomic<uint64_t> ticks{0};
+  return ticks;
+}
+
 // fps is a double so the adaptive pacing (VdSwap) can ask for, say, 83.4.
-inline FramePacerTiming PaceFrame(double fps, bool display_lock, int32_t phase_percent) {
+// lead_ticks (display lock only): the frames start this long before the phase
+// point, so that what lands there is the finished frame and not its start
+// (frame_pacing_after_swap).
+inline FramePacerTiming PaceFrame(double fps, bool display_lock, int32_t phase_percent,
+                                  uint64_t lead_ticks = 0) {
   FramePacerTiming t;
   if (!(fps > 0.0)) {
     return t;
@@ -164,20 +180,55 @@ inline FramePacerTiming PaceFrame(double fps, bool display_lock, int32_t phase_p
     }
   }
   if (refresh > 0) {
-    const uint64_t refreshes = std::max<uint64_t>(1, (period + refresh / 2) / refresh);
+    // Whole refreshes, rounded up (2 % tolerance): rounded to the nearest,
+    // an adaptive 80-119 fps became 120 at 120 Hz, which the scene could not
+    // hold, so it alternated 8.3 / 16.7 ms (2026-11-29 review).
+    const uint64_t refreshes = std::max<uint64_t>(
+        1, uint64_t(std::ceil(double(period) / double(refresh) - 0.02)));
     period = refreshes * refresh;
+    // The scanout's own vblank when the presenter has one from the last
+    // second, else the compositor's.
+    uint64_t anchor = vblank;
+    const uint64_t scanout = ScanoutVblankTicks().load(std::memory_order_relaxed);
+    if (scanout && now > scanout && now - scanout < freq) {
+      anchor = scanout;
+      // Logged when it changes by more than 0,5 ms, at most every 10 s.
+      int64_t offset = int64_t((scanout + refresh - vblank % refresh) % refresh);
+      if (offset > int64_t(refresh / 2)) {
+        offset -= int64_t(refresh);
+      }
+      const double offset_ms = double(offset) * 1000.0 / double(freq);
+      static double logged_offset_ms = 1e9;
+      static uint64_t next_log = 0;
+      if (now >= next_log && std::abs(offset_ms - logged_offset_ms) > 0.5) {
+        REXLOG_INFO("[pacing] scanout vblank {:+.2f} ms off the compositor's: locked to the "
+                    "scanout",
+                    offset_ms);
+        logged_offset_ms = offset_ms;
+        next_log = now + freq * 10;
+      }
+    }
     if (next_flip) {
       // Recolocar la fase: vblank + n refrescos + phase_percent de refresco.
-      const uint64_t phase = vblank + refresh * uint64_t(phase_percent) / 100;
+      const int64_t phase = int64_t(anchor) + int64_t(refresh * uint64_t(phase_percent) / 100) -
+                            int64_t(lead_ticks % refresh);
       const int64_t n =
-          int64_t(std::llround(double(int64_t(next_flip - phase)) / double(refresh)));
-      next_flip = uint64_t(int64_t(phase) + n * int64_t(refresh));
+          int64_t(std::llround(double(int64_t(next_flip) - phase) / double(refresh)));
+      next_flip = uint64_t(phase + n * int64_t(refresh));
     }
   }
 #endif
   t.period_ms = double(period) * 1000.0 / double(freq);
   if (next_flip && now > next_flip) {
     t.late_ms = double(now - next_flip) * 1000.0 / double(freq);
+    // Without the display lock (G-Sync / FreeSync, or no V-Sync) a late frame
+    // starts the clock again from now: counted from the missed slot, the next
+    // interval came out shorter by the lateness, under the panel's minimum at
+    // the G-Sync cap, so it waited a whole refresh for V-Sync (2026-11-29
+    // review). With the lock the slots stay on the display's grid.
+    if (!display_lock) {
+      next_flip = now;
+    }
   }
   // Si vamos mas de un periodo tarde (carga, pausa), se reengancha el reloj.
   if (!next_flip || now > next_flip + period) {
@@ -188,18 +239,23 @@ inline FramePacerTiming PaceFrame(double fps, bool display_lock, int32_t phase_p
     const uint64_t target = next_flip;
     const double left_ms = double(target - now) * 1000.0 / double(freq);
     t.sleep_ms = left_ms;
-    // Dormir casi todo y rematar cediendo el hilo.
+    // Sleep most of it, then spin without giving the core away: SwitchToThread
+    // could hand the rest of a time slice to the renderer's or the texture
+    // threads, and that overshoot was never measured (2026-11-29 review).
     if (left_ms > 1.5) {
       rex::thread::Sleep(std::chrono::milliseconds(int(left_ms - 1.0)));
     }
     uint64_t woke = rex::chrono::Clock::QueryHostTickCount();
-    if (woke > target) {
-      t.over_ms = double(woke - target) * 1000.0 / double(freq);
-    }
     while (woke < target) {
+#if defined(_WIN32)
+      YieldProcessor();
+#else
       rex::thread::MaybeYield();
+#endif
       woke = rex::chrono::Clock::QueryHostTickCount();
     }
+    // How far past its slot the frame was let go (the Sleep and the spin).
+    t.over_ms = double(woke - target) * 1000.0 / double(freq);
   }
   next_flip += period;
   return t;
