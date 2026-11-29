@@ -15,6 +15,26 @@ settings** (`build\launcher.ini`, `build\nfsmw.toml`) or the launcher defaults
 until the user asks. The settings notes at the end of this section are for
 later.
 
+**Status 2026-11-29 evening:**
+- **Fixed, tested, pushed** (commit e207ec1 and the commit after it; details and
+  measurements in `CHANGELOG.md` 2026-11-29): all of A below, including the smaller
+  ones. Exception: the 32-bit index finding was not changed, because no evidence was
+  found that NFSMW draws with 32-bit indices.
+- **Done from B:** a latency defect found while measuring, a frame stuck in the swap
+  chain queue (about 8 ms in one start of two). Also the native frame done fence and
+  no EcoQoS.
+- **Still open from B:** points 1-10 below. Measure before and after each, as in
+  `CHANGELOG.md`.
+- **Baseline at the player's settings** (120 fps, V-Sync, display lock 1, smoothing 6;
+  `--frame_pacing_*` flags as in `launcher.ini`, `autonav.ps1 -Fps 120 -GameRoot
+  D:\NFSMW\_test\game_root_nomovies`):
+  - frame start to output 10.7 ms;
+  - image to Present 0.25 ms;
+  - release to output 2.4 ms.
+- **Test folders:** `D:\NFSMW\_test\game_root_nomovies` and `game_root_movies` hold
+  junctions to `build\game_root`. With them, the old key scripts start without the
+  intro, or with it.
+
 The mechanical checks all passed:
 - `parche_ff.py --estado`: 142 blocks applied.
 - `e2e_check.py`: True.

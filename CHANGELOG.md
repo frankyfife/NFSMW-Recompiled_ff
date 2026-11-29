@@ -8,6 +8,14 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
 
 ### Fixed
 
+- **A frame stuck in the swap chain queue.** With V-Sync and the game paced at the
+  refresh rate (120 fps at 120 Hz), one start in two kept one frame queued for the whole
+  session. Measured, same settings: each image waited 8.1 ms instead of 0.27 ms before
+  Present, and frame start to output took 14.5 ms instead of 10.8. The presenter now
+  notices the queued frame and skips one present, which drains the queue. After the fix,
+  4 of 4 starts ended at 0.25-0.31 ms and 10.6-10.7 ms; two of them drained once at
+  startup.
+
 - **Settings saved from the Esc menu are read again.**
   - String values are now escaped for TOML (`parche_ff.py`, SDK `cvar.cpp`). The
     launcher's Windows paths had made `nfsmw.toml` unreadable, and the game dropped the
