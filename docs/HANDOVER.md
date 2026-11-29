@@ -1,7 +1,233 @@
-# Übergabe: NFSMW-Recompiled_ff (Stand 2026-11-10)
+# Übergabe: NFSMW-Recompiled_ff (Stand 2026-11-29)
 
 Für eine neue Claude-Sitzung (anderes Konto). Zuerst diese Datei lesen, dann `tools/parche_ff.py` (Kopf-Doku), `tools/audiodiag/README.txt` und `README.md`.
 For the native renderer also read the status box at the top of `docs/NATIVE_RENDERER.md`; the free camera is in `docs/FREECAM.md`.
+
+## Start here: static check of 2026-11-29 and the work order
+
+On 2026-11-29 the whole fork was checked statically: four review agents read
+the code, and every finding below that is marked **confirmed** was then read
+again in the code. Nothing was built or run for this check. Line numbers are
+from commit a9dbe81 and the patched SDK of that day.
+
+**The user's decision: code changes first. Do not change the player's
+settings** (`build\launcher.ini`, `build\nfsmw.toml`) or the launcher defaults
+until the user asks. The settings notes at the end of this section are for
+later.
+
+The mechanical checks all passed:
+- `parche_ff.py --estado`: 142 blocks applied.
+- `e2e_check.py`: True.
+- Every modified SDK file is named by a patch script.
+- `build\` matches the build outputs.
+- All Python tools compile.
+
+### A. Defects to fix, in this order
+
+1. **The Esc menu writes an unreadable `nfsmw.toml`.** (confirmed)
+   - Cause: `SerializeToTOML` (SDK `src/core/cvar.cpp`, about line 553)
+     writes string values without escaping. The launcher's paths
+     (`log_file`, `game_data_root`, `frame_times_dir`) come out as
+     `"D:\NFSMW\..."`, and `\N` is an invalid TOML escape.
+   - Effect: `LoadConfig` catches the parse error and drops the whole file.
+     The player's `build\nfsmw.toml` (saved 2026-10-03) fails to parse, so
+     every start since 2026-10-02 has run on launcher arguments and built-in
+     defaults only.
+   - Fix: escape `\` and `"` in the serializer, as an SDK patch through
+     `parche_ff.py`. **Fix it together with 2 and 3**: once the file loads
+     again, they become live.
+2. **Session-only state is saved, and the free camera then blocks all
+   input.** (confirmed)
+   - `SaveConfig` writes every non-default cvar, including `freecam`,
+     `freecam_photo_mode`, `frame_times_recording` and `game_speed`.
+   - `NfsmwInputFilter` (`app/src/freecam.cpp`, about line 329) zeroes all
+     game input while `freecam` is true, even before the debug camera runs.
+   - Scenario: press F6 in a race, then change any option in the Esc menu.
+     With a loadable toml, the next start ignores both pad and keyboard.
+   - Fix: do not persist these cvars, and in the filter check that the
+     camera really runs.
+3. **"APPLY AND RESTART" restarts without arguments.** (confirmed)
+   - `RelanzarJuego` (`app/src/nfsmw_app.h`, about line 629) calls
+     `ShellExecuteW` without parameters.
+   - The new process has no native renderer and runs at normal instead of
+     HIGH priority. It may also not find the game folder.
+   - The launcher sees its child exit and enables PLAY again.
+   - Fix: pass `GetCommandLineW()` on and set the priority.
+4. **Gamertag field without a cvar.** (confirmed)
+   - `user_profile_name` is defined nowhere. It appears only in
+     `nfsmw_menu.cpp` (lines 767, 775, 939) and in the `app/nfsmw.toml`
+     comment. The SDK hard-codes "User".
+   - Fix: remove the field, or implement it.
+5. **`PonerSiNadieLoPidio` overrides explicit settings.** (confirmed)
+   - `nfsmw_app.h`, about line 328, uses `HasNonDefaultValue`. An explicit
+     `mnk_mode = false` or `--readback_resolve=none` is overwritten.
+   - Fix: check the value's source (`GetFlagSource() == kDefault`).
+6. **Native renderer: resolve destinations are freed while the GPU may still
+   use them.** (confirmed)
+   - `app/src/native/renderer.cpp`, about lines 2551-2593: on a size or
+     format change, `dest = make_unique` releases the old resource at once.
+     `GetTexture`'s reload, by contrast, uses `release_after_flush_`.
+   - `texture_ranges_` is keyed by the resource pointer, so a recycled
+     pointer can hit a stale descriptor table.
+   - Worst case: the device is removed. Not seen so far.
+7. **Native renderer: RTV/DSV descriptors are never given back.**
+   (confirmed)
+   - `rtv_used_` and `dsv_used_` only grow (lines 1039, 1049, 2582, 3095,
+     3180). The heaps hold 4096 and 1024 entries, with no bound check.
+   - Every re-created render target or resolve destination takes new
+     descriptors.
+   - Fix: free lists or reuse, plus a bound check.
+8. **Native renderer: textures and render targets stay for the whole
+   session.** (confirmed in the code; how fast video memory grows is not
+   measured)
+   - `guest_textures_` loses an entry only when the same key reloads.
+   - Measure first: video memory in Task Manager over 30 minutes of
+     driving.
+   - Then evict textures unused for N frames, after their fence.
+9. **XMA, `xma_canary_fixes` branch: leftovers are dropped.** (confirmed)
+   - Where: SDK `src/audio/xma_context.cpp`, `Work()`, the end of the fixes
+     branch.
+   - A pass that starts with no input always sets write = read and
+     invalidates the buffer, even when its `Consume()` has just written the
+     rest of a frame. That rest is lost.
+   - This may be the cause of the 6 of 20 clicks missing in October.
+   - Fix: reset only when the pass wrote nothing (compare the write offset
+     before and after).
+   - Test: the click reproduction in `tools/audiodiag/README.txt`, with the
+     fixes on and off.
+10. **Cvar pending values are destroyed too early.** (confirmed in the code)
+    - `UnregisterFlag` (from `parche_ff.py`; SDK `cvar.cpp`, about line 281)
+      writes into `GetPendingValuesStorage()`. That map is built lazily, so
+      it is destroyed before the registrars.
+    - Static destructors at exit (for example `std::exit` in
+      `renderer.cpp:741`) can then touch it.
+    - Fix: `(void)GetPendingValuesStorage();` in `RegisterFlag`.
+11. **Build scripts.**
+    - `tools/dev/sdkbuild.bat`: the game step runs at the repository root.
+      Fix: `cd /d "%~dp0..\..\app"`.
+    - `gamebuild.bat` and `sdkbuild.bat`: the exit code printed is
+      findstr's, not cmake's.
+    - `replaybuild.bat`: `%ERRORLEVEL%` is read inside a `( )` block.
+    - `--revertir` of diagnostico, anillo, gpu_fallback and presentador:
+      they restore `.original` copies, which drops later patches.
+      `docs/parches.md` says that mechanism is gone.
+    - `e2e_check.py` only compares the files listed in `FICHEROS`.
+
+Smaller ones, from the reports and not read again; check each before fixing:
+- `OnConfigurePaths` prefers an ISO next to the exe, which the SDK refuses.
+- With the F3 overlay and the Esc DEBUG tab both open, the fps shows double.
+- The input filter only covers user 0.
+- The crash logger is not reentrancy-safe, and after a stack overflow it
+  runs on the exhausted stack.
+- One small-resolve readback buffer is shared by both resource sets.
+- A failed texture load is cached for the rest of the session.
+- After a device removal the emulation stays off behind a frozen frame.
+- The "dynamic" texture mark spreads to unrelated textures that change in
+  the same 2 frames.
+- `interrupt_global_lock` is read on every call, so switching it live
+  briefly allows two interrupts at once.
+
+### B. Frame rate and latency: code changes, best first
+
+These are estimates from reading the code. Measure each one with the F10
+CSV, PresentMon or CapFrameX, the `[latency]` and `[present]` log lines, or
+`tools/cpuprof`.
+
+1. **Pace after the hand-off, not before.** This is the biggest one:
+   estimated 5 ms less input-to-photon at about 116 fps, and 13 ms at 60.
+   - Today the pace wait and the low-latency wait sit inside `VdSwap`. That
+     is before the game's D3D kicks the ring, and before `SwapDone` hands
+     the frame to the renderer, so a finished frame waits for the whole
+     sleep.
+   - Change: move the waits to the post-swap hook (`RenderCaptureSwapDone`)
+     through an SDK export.
+   - Check first that the Swap kicks right after `VdSwap`, and where the
+     game reads the pad.
+2. **Smoothing** (SDK `src/graphics/command_processor.cpp`, about lines
+   1187-1215; confirmed):
+   - The target is the maximum of the last 120 tails. One hitch therefore
+     adds up to `smooth_max` (6 ms) to every frame for about a second. Use
+     p95, or a decaying maximum.
+   - With the native renderer, smoothing runs before `IssueSwap`'s
+     `NfsmwNativeFrame` wait, so it does not even out the renderer's part.
+     Pad after that wait instead.
+3. **Native renderer: publish the frame before the GPU wait.**
+   - `shown_serial_` and the shared fence are set only after `Submit`'s
+     `ActivateSet` has waited for frame N-1.
+   - Signalling right after `ExecuteCommandLists` takes the "GPU wait" off
+     the swap path.
+   - Where: `parallel.cpp` about line 1020, `renderer.cpp` about lines
+     832-848 and 3240.
+4. **Pacing clock** (SDK `include/rex/graphics/frame_pacer.h`; confirmed):
+   - A frame that is late by less than one period shortens the next
+     interval by the same amount (`next_flip += period` counts from the
+     missed slot). Under VRR this gives long/short pairs.
+   - The display lock rounds the period to the *nearest* refresh count; it
+     should round up.
+   - The final spin uses `SwitchToThread`, and its overshoot is never
+     logged. Use a high-resolution waitable timer plus a short spin.
+5. **Present from the GPU thread, not the UI thread.**
+   - The achievement toast is always registered as an ImGui drawer (SDK
+     `src/ui/presenter.cpp`, about line 1369), which forces the hop to the
+     UI thread.
+   - Estimated 0.5-1.5 ms less, and less jitter.
+6. **Waitable swap chain** (`FRAME_LATENCY_WAITABLE_OBJECT`,
+   `SetMaximumFrameLatency(1)`). Today DXGI allows 3 queued frames. This
+   helps mainly in bursts and after hitches.
+7. **Game thread (the limit):**
+   - The 85 D3D hooks read cvars and copy arguments on every call
+     (`render_census.cpp`, `Record` in `parallel.cpp`). Check the entry
+     first, cache the memory base, and avoid the extra mutex on the game
+     thread. Estimated 1-4 % of the game thread.
+   - The vertex shader is copied and hashed again at every shader load.
+     Compare against the last copy with memcmp first.
+8. **Renderer thread:**
+   - Skip constant uploads that did not change: estimated 0.1-0.3 ms of
+     about 2 ms.
+   - Write the pipeline cache off the renderer thread; today it is a
+     periodic hitch every 10 s.
+   - Use fixed index buffers for fans and quads.
+9. **GPU emulation path next to the native renderer:**
+   - Skip the texture and vertex residency bookkeeping for fetch constant
+     writes while the native renderer draws.
+   - Skip empty submissions.
+   - Read `NfsmwNativeSkipEmulation` once per primary buffer instead of
+     about 5300 times a frame.
+   - With `frame_pacing_vrr` on, `EnumDisplaySettingsW` runs every 2 s on
+     the game thread. Cache it and refresh on `WM_DISPLAYCHANGE`.
+10. **Input:**
+    - `InputSystem::GetState` runs `RefreshDevices()` on every poll (SDK
+      `src/input/input_system.cpp`, about line 221).
+    - The SDL backend returns the state from the UI thread's last pump.
+
+### C. Upstream (as of 2026-11-29)
+
+- **ReXGlue SDK:** `development` is at 0.13.0, 500 commits after our base
+  0.10.0. Moving up means porting every `parche_*.py`, which is a large job.
+  The smaller pick-ups from 2026-10-18 (`vpkuhus`, sync fences, ...) are
+  under "Next for the native renderer" below.
+- **NFSMW original:** it has diverged, with its own Vulkan renderer and an
+  SDK copy in the repository. Two ideas are worth reading:
+  - `7a01650`: vblank on a high-resolution waitable timer instead of
+    `Sleep(1)` polling. It matters less here, since we run a 1000 Hz vblank
+    and SDL sets a 1 ms timer resolution.
+  - `7929767`: audio worker and XMA decoder at time-critical priority on
+    PC, against drop-outs when the CPU is full.
+
+### D. Settings (later, only when the user asks)
+
+The player's launcher settings, from `build\launcher.ini` on 2026-11-29:
+- custom 120 fps;
+- V-Sync on;
+- G-Sync / FreeSync mode (`frame_pacing_vrr`) **off**;
+- display lock 1;
+- adaptive pacing off;
+- low-latency mode off;
+- smoothing 6 ms.
+
+On a 120 Hz VRR TV the usual candidates would be the G-Sync mode (116 cap,
+presented with V-Sync), the low-latency mode and less smoothing. Measure
+each one, and do not change anything without the user.
 
 ## Projekt
 
