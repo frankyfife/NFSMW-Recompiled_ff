@@ -243,8 +243,12 @@ combination.
   slow frames. The launcher's note: the native renderer holds about 270 fps (210 at 4×
   render scale), so this only matters for higher targets.
 - **Smoothing (ms).** Every frame is shown the same time after the game starts it, for
-  even frame times. It uses the 95th percentile of the last 120 frames; this limit is the
-  longest a frame is held back. 0 = show as soon as possible.
+  even frame times. With V-Sync it uses the 95th percentile of the last 120 frames, since
+  the refresh grid absorbs the rest. With G-Sync / FreeSync it uses the slowest frame up
+  to the median plus this limit, because there every late frame shows as a jerk
+  (measured in races: presents 4-14 ms apart before). This limit is the longest a frame
+  is held back. 0 = show as soon as possible. The `[latency]` log line counts the frames
+  that came later than the schedule.
 - **Lock to display.** Aligns the frame clock with the monitor's real refresh (as the
   compositor reports it) and with the vblank the display scans out on (from the swap
   chain's frame statistics). With V-Sync each frame is started so that it is ready in the

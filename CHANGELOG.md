@@ -122,6 +122,14 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
   - **G-Sync / FreeSync mode measured on a 120 Hz TV** (2160p, render scale 2): about
     8 ms from frame start to screen (6.4 ms to the output, 1.6 ms Present to scanout).
     With V-Sync alone it is 18.5 ms. Presents come 8.35-8.90 ms apart.
+  - **The camera no longer jerks briefly in races with G-Sync / FreeSync.**
+    - With variable refresh the smoothing targets every frame it can still even out:
+      the slowest one up to the median plus `frame_pacing_smooth_max_ms`. Before, it
+      used the 95th percentile.
+    - In races the frames took 6.7-11 ms. The slowest 5 % went out late and the next
+      ones early, and the TV showed both at once: presents 4-14 ms apart.
+    - The `[latency]` line now counts the frames later than the schedule.
+    - In circles: 5-7 per 10 s, by 1.3 ms at most, for 0.2-0.5 ms more latency.
 - **Smoothing.**
   - It targets the 95th percentile of the last 120 frames instead of the slowest one,
     since one hitch raised the target for two seconds.

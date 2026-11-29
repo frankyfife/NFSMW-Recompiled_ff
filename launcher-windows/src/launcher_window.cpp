@@ -564,9 +564,10 @@ QWidget* LauncherWindow::buildAdvanced() {
   smh->addStretch(1);
   latency->addRow(QStringLiteral("Smoothing (ms)"), smoothRow);
   addNote(latency, QStringLiteral(
-                       "Every frame is shown the same time after the game starts it (the 95th "
-                       "percentile of recent frames), for even frame times. A frame is held "
-                       "back at most this long. 0 = show as soon as possible."));
+                       "Every frame is shown the same time after the game starts it, for even "
+                       "frame times: the 95th percentile of recent frames, with G-Sync / "
+                       "FreeSync the slowest one this limit can still even out. A frame is "
+                       "held back at most this long. 0 = show as soon as possible."));
   displayLock_ = new Segmented(
       {QStringLiteral("Never"), QStringLiteral("With V-Sync"), QStringLiteral("Always")});
   latency->addRow(QStringLiteral("Lock to display"), displayLock_);
