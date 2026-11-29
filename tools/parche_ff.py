@@ -384,6 +384,13 @@ include/rex/graphics/frame_pacer.h (new file)
     ms before the vblank 24.2-26.4 ms (stuck); automatic: 18.5-18.9 ms in 8
     of 8 starts, Present at 53-54 % of the refresh, 0 repeated refreshes in
     3000, present interval p1-p99 8.07-8.61 ms.
+    The low-latency wait (frame_pacing_low_latency: the game starts the next
+    frame only once the previous one is out) moved there too, also with no
+    frame rate target. In VdSwap the finished frame's last kick waited with
+    the game and the GPU ran dry. MEASURED uncapped, V-Sync off: 385-390 ->
+    652 fps, frame start -> output 4.8 -> 2.9 ms. With no pacing the frame
+    start in the latency line is now when the call after the Swap returned
+    (it was VdSwap's own time, which left the game's frame out).
     The smoothing (frame_pacing_smooth_max_ms) now targets the 95th
     percentile instead of the maximum of the last 120 frames (one hitch held
     the target up for 120 frames), pads after the native renderer's wait
