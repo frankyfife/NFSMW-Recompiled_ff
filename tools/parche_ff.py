@@ -386,9 +386,12 @@ include/rex/graphics/frame_pacer.h (new file)
     3000, present interval p1-p99 8.07-8.61 ms.
     The low-latency wait (frame_pacing_low_latency: the game starts the next
     frame only once the previous one is out) moved there too, also with no
-    frame rate target. In VdSwap the finished frame's last kick waited with
-    the game and the GPU ran dry. MEASURED uncapped, V-Sync off: 385-390 ->
-    652 fps, frame start -> output 4.8 -> 2.9 ms. With no pacing the frame
+    frame rate target, so that the finished frame's last kick no longer
+    waits with the game. MEASURED uncapped, V-Sync off, driving, two runs
+    each: 377-386 fps and 4.8-4.9 ms frame start -> output before, 377-387
+    fps and 4.7-4.8 ms after: the same within the spread (a first "652 fps"
+    was the menu: another program's error dialog took the keys' focus).
+    With the frame rate target it rarely waits at all. With no pacing the frame
     start in the latency line is now when the call after the Swap returned
     (it was VdSwap's own time, which left the game's frame out).
     The smoothing (frame_pacing_smooth_max_ms) now targets the 95th

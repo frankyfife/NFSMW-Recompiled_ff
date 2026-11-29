@@ -108,9 +108,11 @@ The defects of the static check of 2026-11-29 (docs/HANDOVER.md, "Start here").
   - With a fixed phase instead, the frame landed near the refresh boundary and one frame
     stayed queued for good (24-26 ms).
   - The low-latency wait (`frame_pacing_low_latency`) moved after the hand-off too, with
-    or without a frame rate target. Measured uncapped without V-Sync: 385-390 fps went to
-    652 fps, and frame start to output went from 4.8 ms to 2.9 ms. In VdSwap the
-    finished frame's last commands had waited with the game, and the GPU ran dry.
+    or without a frame rate target, so the finished frame's last commands no longer wait
+    with the game.
+    - Measured uncapped without V-Sync while driving, two runs each: the same within the
+      spread (377-387 fps, 4.7-4.9 ms frame start to output).
+    - A first measurement of 652 fps was taken in the menu, so it does not count.
 - **Smoothing.**
   - It targets the 95th percentile of the last 120 frames instead of the slowest one,
     since one hitch raised the target for two seconds.
