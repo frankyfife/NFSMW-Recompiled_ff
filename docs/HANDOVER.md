@@ -10,10 +10,10 @@ the code, and every finding below that is marked **confirmed** was then read
 again in the code. Nothing was built or run for this check. Line numbers are
 from commit a9dbe81 and the patched SDK of that day.
 
-**The user's decision: code changes first. Do not change the player's
-settings** (`build\launcher.ini`, `build\nfsmw.toml`) or the launcher defaults
-until the user asks. The settings notes at the end of this section are for
-later.
+**The user's rule: change the player's settings** (`build\launcher.ini`,
+`build\nfsmw.toml`) **and the launcher defaults only when the user asks.** Test values
+go on the command line. On the evening of 2026-11-29 the user asked for suitable
+settings; section D has what was set and why.
 
 **Status 2026-11-29 evening:**
 - **Fixed, tested, pushed** (commit e207ec1 and the commit after it; details and
@@ -66,23 +66,44 @@ later.
   - The earlier VRR smoothing change (median + limit instead of p95) stays but was not
     the cause.
   - Two real game hitches (31 and 40 ms, "no game commands", probably streaming) remain.
+  - **Confirmed by the user afterwards:**
+    - A race recorded with the NVIDIA app (18:57-18:58): the `[sim]` line showed every
+      one of 600 steps per 10 s for exactly 1 frame, presents 15.9-17.6 ms apart.
+    - The jerk that remains comes with gear shifts in the low gears. It is the game's
+      own camera effect: the user saw the same in Xenia Edge.
+    - Do not judge the cadence from such a recording: the recorder samples at a fixed
+      120 fps, not in step with the 60 fps G-Sync presents. Even an even picture splits
+      into 1/2/3-frame groups there. The `[sim]` line is the reference.
 - **HDR output (new):** `hdr_output`, `hdr_paper_white_nits`, `hdr_peak_nits`; launcher
   Display card and Esc menu VIDEO tab.
   - The SDR picture becomes scRGB: highlights stretched up to the peak, UI at the paper
     white.
   - Measured from the HDR desktop with `ffmpeg ddagrab output_fmt=rgbaf16`: highlights at
     1000 nits, HUD and menu at the paper white, the same latency as SDR.
-  - On for the player: paper white 200, peak = the display's own (1000).
+  - On for the player: paper white 200, peak 800 (the user set the peak). The user
+    finds HDR good.
   - Possible next step: the native renderer could stretch only the 3D scene, before the
     HUD is drawn. It would need to know where the game's visual treatment pass ends.
 - **Still open:**
   - `[watchdog] 5 s without a single register changing in any of the 17 game
     threads`. It appears during the race load in about a third of the test runs, and
     already did before 2026-11-29. Is it a real 5 s stall of the load?
-- **Baseline at the player's settings** (120 fps, V-Sync, display lock 1, smoothing 6;
-  `--frame_pacing_*` flags as in `launcher.ini`, `autonav.ps1 -Fps 120 -GameRoot
-  D:\NFSMW\_test\game_root_nomovies`; how to measure: `tools/audiodiag/README.txt`,
+- **Latency now, from frame start to screen** (how to measure: `tools/audiodiag/README.txt`,
   "Frame pacing measurements"):
+
+  | Setting | Frame start to screen |
+  |---|---|
+  | Morning of 2026-11-29 (old pacing, V-Sync 120) | 22.3 ms |
+  | V-Sync 120, new pacing | 18.5 ms |
+  | **G-Sync mode, 60 fps (the player's setup)** | **about 9-11 ms in a race** |
+
+  - The G-Sync row is the player's race: 7.7-9.8 ms to the output, plus about 1.5 ms
+    from Present to scanout. In circles: 7.2 ms to the output.
+  - Not included: the controller (1-4 ms), the TV's processing, and the wait until the
+    game reads the input. The game steps 60 times a second, so that wait is about 8 ms
+    on average, the same with every setting.
+- **V-Sync baseline** (120 fps, V-Sync, display lock 1, smoothing 6; `autonav.ps1 -Fps
+  120 -GameRoot D:\NFSMW\_test\game_root_nomovies`):
   - frame start to output 6.1 ms (was 10.7);
   - image to Present 0.27 ms;
   - Present to scanout 12.2 ms;
@@ -92,8 +113,9 @@ later.
   junctions to `build\game_root`. With them, the old key scripts start without the
   intro, or with it.
 
-The mechanical checks all passed:
-- `parche_ff.py --estado`: 142 blocks applied.
+The mechanical checks all passed (last on the evening of 2026-11-29):
+- `generar_parche_ff.py`: 162 blocks and 4 new files (`frame_pacer.h`, the HDR shader
+  and its bytecode).
 - `e2e_check.py`: True.
 - Every modified SDK file is named by a patch script.
 - `build\` matches the build outputs.
@@ -320,6 +342,14 @@ earlier because of tearing; that was before the mode forced V-Sync and the 116 c
 
 **Set:** G-Sync / FreeSync mode on, low-latency on and adaptive pacing on (both
 launcher defaults; neutral at the cap). Everything else is unchanged.
+
+**Later that evening:**
+- With G-Sync the game now runs at 60 fps on this TV, not 116. The game simulates
+  60 steps a second, and 116 fps made the camera jerk (see the status above).
+- HDR is on, with paper white 200 and peak 800. The user set the peak.
+
+The player's `launcher.ini` therefore has custom 120 fps, V-Sync on, G-Sync on, display
+lock 1, low-latency on, adaptive on, smoothing 6, `hdr=true`, paper white 200, peak 800.
 
 `build\nfsmw.toml` was unreadable: it was from 2026-10-03, with the unescaped paths of
 defect A1, so the game dropped it at every start. It was rewritten valid, with the same
